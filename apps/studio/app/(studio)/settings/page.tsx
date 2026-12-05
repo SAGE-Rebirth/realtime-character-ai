@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Notice, PageHeader, Section, Tag } from "@/components/ui";
 import { API_URL, api, type Workspace } from "@/lib/api";
+import Accounts from "./Accounts";
 import s from "./settings.module.css";
 
 function Row({ label, value, help }: { label: string; value: React.ReactNode; help?: string }) {
@@ -35,15 +36,22 @@ export default function SettingsPage() {
         title="Settings"
         lead={
           <>
-            How this workspace talks to Gemini and LiveKit. To change a value, edit <code>.env</code> in the project
-            folder, then run <code>make restart</code>.
+            Your account, the people in this workspace, API keys, and how the workspace talks to Gemini and LiveKit.
           </>
         }
       />
       {error && <Notice error>{error}</Notice>}
+      <Accounts />
       {ws && (
         <>
-          <Section title="AI model">
+          <Section
+            title="AI model"
+            help={
+              <>
+                To change a value below, edit <code>.env</code> in the project folder, then run <code>make restart</code>.
+              </>
+            }
+          >
             <dl className={s.list}>
               <Row
                 label="Gemini key"
@@ -68,7 +76,11 @@ export default function SettingsPage() {
             <dl className={s.list}>
               <Row label="LiveKit server" value={<code>{ws.livekitUrl}</code>} help="LIVEKIT_URL" />
               <Row label="Platform API" value={<code>{API_URL}</code>} help="NEXT_PUBLIC_API_URL" />
-              <Row label="Agents and documents" value={<code>{ws.dataDir ?? "In memory"}</code>} help="DATA_DIR" />
+              <Row
+                label="Accounts, agents, documents, memory"
+                value={ws.storage === "postgres" ? "Postgres database" : ws.storage === "files" ? <code>{ws.dataDir}</code> : "In memory"}
+                help="DATABASE_URL. Without a database, files under the data folder are used."
+              />
               <Row
                 label="Avatar models"
                 value={<code>{ws.avatarDir ?? "Off"}</code>}
@@ -80,11 +92,6 @@ export default function SettingsPage() {
                 help="GEMINI_EMBED_MODEL. Finds passages by meaning; needs the Gemini key."
               />
             </dl>
-          </Section>
-          <Section title="Team and sign-in" help="Accounts, roles and multiple workspaces.">
-            <p>
-              <Tag>Coming later in phase 2</Tag>
-            </p>
           </Section>
         </>
       )}

@@ -1,26 +1,21 @@
 "use client";
 
-import { Planned } from "@/components/ui";
+import EmbedKeys from "@/components/EmbedKeys";
+import { Section } from "@/components/ui";
 import { useEditor } from "../editor";
 
 export default function EmbedPanel() {
   const { agent } = useEditor();
   return (
-    <Planned inline
+    <Section
       title="Embed"
-      lead="Put this agent on your website or in your app."
-      phase={3}
-      items={[
-        ["Website snippet", "One line of HTML adds the agent to any page, restricted to your domains."],
-        ["React component", "Drop the agent into a React app with a single component."],
-        ["Meetings", "The agent joins Google Meet, Zoom or Teams calls as a participant."],
-        ["Published only", "Visitors always get the latest published version, never your draft."],
-      ]}
-      today={
+      help={
         <>
-          Agent ID for the API: <code>{agent.id}</code>
+          Put {agent.draft.name} on a website. Visitors talk to the published version. Agent ID for the API: <code>{agent.id}</code>
         </>
       }
-    />
+    >
+      <EmbedKeys agentId={agent.id} />
+    </Section>
   );
 }

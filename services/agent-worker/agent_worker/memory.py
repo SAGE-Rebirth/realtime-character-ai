@@ -13,6 +13,8 @@ from typing import Any
 
 import aiohttp
 
+from .platform_api import auth_headers
+
 log = logging.getLogger(__name__)
 
 
@@ -42,7 +44,7 @@ async def _post(api_url: str, path: str, body: dict[str, Any]) -> Any | None:
     try:
         async with (
             aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=4)) as http,
-            http.post(f"{api_url.rstrip('/')}{path}", json=body) as res,
+            http.post(f"{api_url.rstrip('/')}{path}", json=body, headers=auth_headers()) as res,
         ):
             res.raise_for_status()
             return await res.json()

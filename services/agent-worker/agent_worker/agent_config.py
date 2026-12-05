@@ -1,9 +1,10 @@
-"""Loads the AgentConfig the API attached to the dispatch, with a safe fallback."""
+"""Reads the AgentConfig from a conversation's settings, with a safe fallback."""
 
 from __future__ import annotations
 
 import json
 import logging
+from typing import Any
 
 from pydantic import ValidationError
 
@@ -23,13 +24,13 @@ DEFAULT_AGENT = AgentConfig(
 )
 
 
-def parse_agent_config(metadata: str | None) -> AgentConfig:
-    """Parse dispatch metadata. Anything missing or invalid falls back to the demo agent."""
+def parse_agent_config(metadata: str | dict[str, Any] | None) -> AgentConfig:
+    """Parse a conversation's settings. Anything missing or invalid falls back to the demo agent."""
     if not metadata:
         return DEFAULT_AGENT
     try:
-        data = json.loads(metadata)
+        data = json.loads(metadata) if isinstance(metadata, str) else metadata
         return AgentConfig.model_validate(data.get("agent", data))
-    except (ValueError, ValidationError) as exc:
+    except (ValueError, ValidationError, AttributeError) as exc:
         log.warning("invalid agent metadata, using default agent: %s", exc)
         return DEFAULT_AGENT

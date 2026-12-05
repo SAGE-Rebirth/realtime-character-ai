@@ -3,13 +3,26 @@
  * lip-sync analysis, and the frame loop. Drawing is delegated to an AvatarRenderer (3D today, our
  * neural engine later), so swapping renderers doesn't touch session or audio code.
  */
-import type { AgentState, AvatarEvent, AvatarRef, Emotion, Gesture, Source } from "@metaavatar/protocol";
+import type { AgentState, AvatarEvent, AvatarRef, CardEvent, ConfirmEvent, Emotion, Gesture, Source } from "@metaavatar/protocol";
+import type { Visemes } from "./audio/visemes";
+import { FaceFollower } from "./face";
 import { type Cue, CuePlanner } from "./animation/cues";
 import { LipSyncAnalyser, type PlaybackMode } from "./audio/analyser";
 import { ThreeRenderer } from "./renderer/three";
 import type { AvatarRenderer } from "./renderer/types";
 import type { Framing } from "./scene";
 import { AgentConnection, type Caption } from "./session";
+
+/** Mouth shapes for made-up speech: about four syllables a second, stepping through the vowels. */
+export function practiceVisemes(t: number): Visemes {
+  const rate = 4.2;
+  const open = Math.max(0, Math.sin(t * rate * Math.PI * 2)) ** 0.7;
+  const vowel = (["aa", "ee", "oh", "ih", "ou", "aa", "oh"] as const)[Math.floor(t * rate) % 7]!;
+  // A little "aa" under every vowel keeps the jaw moving, as it does in real speech.
+  const shapes: Visemes = { aa: open * 0.25, ih: 0, ou: 0, ee: 0, oh: 0 };
+  shapes[vowel] = open;
+  return shapes;
+}
 
 export interface RuntimeOptions {
   canvas: HTMLCanvasElement;
@@ -50,6 +63,14 @@ interface RuntimeEvents {
   warning: { code: string; message: string };
   /** Documents or pages the answer being spoken draws on. */
   sources: Source[];
+  /** Something the agent put on screen: a note, choices or a link. */
+  card: CardEvent;
+  /** The agent asks permission to do something; answer with answerConfirm(). */
+  confirm: ConfirmEvent;
+  /** The agent ended the conversation. */
+  ended: { reason: string };
+  /** The viewer's camera or screen sharing was switched on or off. */
+  sharing: { camera: boolean; screen: boolean };
 }
 
 export class AvatarRuntime {
@@ -100,6 +121,9 @@ export class AvatarRuntime {
   }
 
   // --- Events -------------------------------------------------------------------------------
+  private face: FaceFollower | null = null;
+  private previewUntil = 0;
+
   on<K extends keyof RuntimeEvents>(event: K, fn: Listener<RuntimeEvents[K]>): () => void {
     if (!this.listeners.has(event)) this.listeners.set(event, new Set());
     this.listeners.get(event)!.add(fn as Listener<never>);
@@ -160,6 +184,12 @@ export class AvatarRuntime {
       },
     });
     await this.conn.connect(url, token);
+    // The browser's own "Stop sharing" bar ends a share without going through setScreenShare().
+    this.conn.onLocalVideoChange(() => {
+      if (!this.conn) return;
+      this.emit("sharing", { camera: this.conn.cameraOn, screen: this.conn.screenShareOn });
+      this.followFace();
+    });
     try {
       const micTrack = await this.conn.setMicEnabled(true);
       if (micTrack) await this.attachMicAnalyser(micTrack);
@@ -187,7 +217,57 @@ export class AvatarRuntime {
     this.emit("caption", typed);
   }
 
+  /**
+   * Makes the avatar mouth a few seconds of made-up speech, with no sound and no agent. For
+   * checking how an avatar talks (the Forge's preview); does nothing during a conversation.
+   */
+  previewSpeech(seconds = 4): void {
+    if (this.conn) return;
+    this.previewUntil = performance.now() + seconds * 1000;
+    this.renderer.setAgentState("speaking");
+  }
+
+  /** For a portrait avatar: checks that its mouth opens and the rest of the picture stays still. */
+  selfCheck(): { mouthOpens: boolean; restStaysStill: boolean } | null {
+    return this.renderer.selfCheck?.() ?? null;
+  }
+
+  /** Answers a permission question the agent asked ("confirm" event). */
+  async answerConfirm(id: string, ok: boolean): Promise<void> {
+    await this.conn?.sendClientEvent({ v: 1, type: "tool.confirm.reply", id, ok });
+  }
+
+  /** Shows the agent the viewer's camera, or stops. Resolves to whether it is on. */
+  async setCamera(on: boolean): Promise<boolean> {
+    if (!this.conn) return false;
+    const now = await this.conn.setCameraEnabled(on);
+    this.emit("sharing", { camera: now, screen: this.conn.screenShareOn });
+    this.followFace();
+    return now;
+  }
+
+  /** While the camera is on, the avatar looks towards the viewer's face (worked out in the browser). */
+  private followFace(): void {
+    const track = this.conn?.cameraTrack ?? null;
+    if (track === this.face?.track) return;
+    this.face?.stop();
+    this.face = null;
+    this.renderer.setLookTarget(null);
+    if (track) this.face = FaceFollower.start(track, (t) => this.renderer.setLookTarget(t));
+  }
+
+  /** Shows the agent the viewer's screen, or stops. Resolves to whether it is on. */
+  async setScreenShare(on: boolean): Promise<boolean> {
+    if (!this.conn) return false;
+    const now = await this.conn.setScreenShareEnabled(on);
+    this.emit("sharing", { camera: this.conn.cameraOn, screen: now });
+    return now;
+  }
+
   async disconnect(): Promise<void> {
+    this.face?.stop();
+    this.face = null;
+    this.renderer.setLookTarget(null);
     await this.conn?.disconnect();
     this.conn = null;
     this.cues.reset();
@@ -253,6 +333,15 @@ export class AvatarRuntime {
       case "agent.sources":
         this.emit("sources", ev.sources);
         break;
+      case "agent.card":
+        this.emit("card", ev);
+        break;
+      case "tool.confirm":
+        this.emit("confirm", ev);
+        break;
+      case "session.end":
+        this.emit("ended", { reason: ev.reason });
+        break;
       case "agent.flush":
         this.agentAudio.flush();
         this.renderer.interrupt();
@@ -279,8 +368,13 @@ export class AvatarRuntime {
     this.last = now;
     const t0 = performance.now();
 
-    const visemes = this.agentAudio.update(dt);
-    const energy = this.agentAudio.energy;
+    const speaking = now < this.previewUntil;
+    if (!speaking && this.previewUntil) {
+      this.previewUntil = 0;
+      this.renderer.setAgentState("idle");
+    }
+    const visemes = speaking ? practiceVisemes(now / 1000) : this.agentAudio.update(dt);
+    const energy = speaking ? 0.45 : this.agentAudio.energy;
     this.trackLatency(now, energy, dt);
     this.metrics.micLevel = this.mirror ? energy : (this.micAnalyser?.energy ?? 0);
 

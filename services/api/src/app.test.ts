@@ -3,6 +3,7 @@ import { TokenVerifier } from "livekit-server-sdk";
 import { beforeEach, describe, expect, it } from "vitest";
 import { AGENT_NAME, type ApiConfig, createApp } from "./app";
 import { AgentStore } from "./store";
+import { cookieOf, OWNER, sessionSettings, signedIn, TEST_ORIGIN } from "./testing";
 
 const cfg: ApiConfig = {
   livekitUrl: "ws://lk",
@@ -13,9 +14,9 @@ const cfg: ApiConfig = {
   publicUrl: "http://api",
 };
 
-let app: ReturnType<typeof createApp>;
-beforeEach(() => {
-  app = createApp(cfg, new AgentStore(null));
+let app: Awaited<ReturnType<typeof signedIn<ReturnType<typeof createApp>>>>;
+beforeEach(async () => {
+  app = await signedIn(createApp(cfg, new AgentStore(null)));
 });
 
 const call = (method: string, path: string, body?: unknown) =>
@@ -34,7 +35,10 @@ describe("POST /sessions", () => {
     expect(claims.video?.room).toBe(body.sessionId);
     const dispatch = claims.roomConfig?.agents?.[0];
     expect(dispatch?.agentName).toBe(AGENT_NAME);
-    expect(JSON.parse(dispatch?.metadata ?? "{}").agent.id).toBe("demo-ava");
+    // The token only names the conversation: the visitor can read it, so the agent's settings are
+    // not in it. The worker collects them with its own token.
+    expect(JSON.parse(dispatch?.metadata ?? "{}")).toEqual({ sessionId: body.sessionId });
+    expect((await sessionSettings(app, cfg, body.sessionId)).agent.id).toBe("demo-ava");
   });
 
   it("rejects unknown agents, bad bodies, and unpublished agents outside draft mode", async () => {
@@ -120,7 +124,7 @@ describe("avatar library folder", () => {
     writeFileSync(join(dir, "Teacher_Suit.vrm"), glb);
     writeFileSync(join(dir, "Teacher_Suit.vrm.json"), JSON.stringify({ name: "Ms Hale", licence: "CC0", source: "https://example.com" }));
     writeFileSync(join(dir, "notes.txt"), "ignored");
-    const lib = createApp({ ...cfg, avatarDir: dir }, new AgentStore(null));
+    const lib = await signedIn(createApp({ ...cfg, avatarDir: dir }, new AgentStore(null)));
 
     type Row = { file: string; name: string; path: string; url: string; licence?: string };
     const list = (await (await lib.request("/avatars")).json()) as Row[];
@@ -216,9 +220,8 @@ describe("memory", () => {
 
     const { TokenVerifier } = await import("livekit-server-sdk");
     const meta = async (body: object) => {
-      const s = (await (await call("POST", "/sessions", body)).json()) as { token: string };
-      const claims = await new TokenVerifier(cfg.livekitApiKey, cfg.livekitApiSecret).verify(s.token);
-      return JSON.parse(claims.roomConfig?.agents?.[0]?.metadata ?? "{}");
+      const s = (await (await call("POST", "/sessions", body)).json()) as { sessionId: string };
+      return sessionSettings(app, cfg, s.sessionId);
     };
     const withVisitor = await meta({ agentId: "demo-ava", version: "draft", endUserRef: "v1" });
     expect(withVisitor.endUser).toBe("v1");

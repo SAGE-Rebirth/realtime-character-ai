@@ -2,6 +2,7 @@
 import { type VRM, VRMExpressionPresetName, VRMLoaderPlugin, VRMUtils } from "@pixiv/three-vrm";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { needsCredentials } from "./credentials";
 import type { FaceState, Pose } from "../animation/motion";
 import { BONES } from "../animation/motion";
 import type { Visemes } from "../audio/visemes";
@@ -52,6 +53,7 @@ export class VrmAvatar implements AvatarModel {
 
   static async load(url: string, camera: THREE.Camera, onProgress?: (fraction: number) => void): Promise<VrmAvatar> {
     const loader = new GLTFLoader();
+    loader.setWithCredentials(needsCredentials(url));
     loader.register((parser) => new VRMLoaderPlugin(parser));
     const gltf = await loader.loadAsync(url, (e) => {
       if (e.total) onProgress?.(e.loaded / e.total);

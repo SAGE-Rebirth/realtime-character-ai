@@ -121,6 +121,9 @@ export function Slider({
   onChange,
   ends,
   describe,
+  min = 0,
+  max = 1,
+  step = 0.05,
 }: {
   id: string;
   label: string;
@@ -128,6 +131,10 @@ export function Slider({
   onChange: (v: number) => void;
   ends: [string, string];
   describe: (v: number) => string;
+  /** The range, for sliders that aren't a 0-to-1 dial. */
+  min?: number;
+  max?: number;
+  step?: number;
 }) {
   return (
     <div className={s.slider}>
@@ -140,9 +147,9 @@ export function Slider({
       <input
         id={id}
         type="range"
-        min={0}
-        max={1}
-        step={0.05}
+        min={min}
+        max={max}
+        step={step}
         value={value}
         onChange={(e) => onChange(Number(e.target.value))}
       />

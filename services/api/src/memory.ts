@@ -5,12 +5,14 @@
  * random id kept in the browser). Nothing is remembered unless the agent has memory switched on,
  * and a visitor's facts can be listed and deleted at any time ("forget me").
  *
- * Laptop profile: one JSON file under data/. Same seam as the other stores for a move to Postgres.
+ * Notes are held in memory and saved to one JSON file under data/, or row by row to the database
+ * once attach() has been called (see db.ts).
  */
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { MemoryItem } from "@metaavatar/protocol";
+import type { Collection, Database } from "./db";
 import { tokens } from "./knowledge/text";
 
 /** Facts kept per visitor and agent; the oldest are dropped beyond this. */
@@ -18,6 +20,7 @@ const MAX_PER_VISITOR = 100;
 
 export class MemoryStore {
   private items: MemoryItem[] = [];
+  private col: Collection<MemoryItem> | null = null;
 
   constructor(private file: string | null) {
     if (!file || !existsSync(file)) return;
@@ -27,6 +30,30 @@ export class MemoryStore {
     } catch {
       console.warn("memory store: file is unreadable, starting empty");
     }
+  }
+
+  /** Switches to the database; with `importExisting`, the notes read from the file are copied in. */
+  async attach(db: Database, importExisting: boolean): Promise<void> {
+    const col = db.collection<MemoryItem>("memories");
+    if (importExisting) {
+      for (const m of this.items) col.put(m.id, m);
+    } else {
+      this.items = (await col.load())
+        .filter((m) => m && typeof m.text === "string" && typeof m.id === "string")
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    }
+    this.col = col;
+    this.file = null;
+  }
+
+  /** Drops the notes `gone` picks out, here and in the database. Returns how many. */
+  private drop(gone: (m: MemoryItem) => boolean): number {
+    const removed = this.items.filter(gone);
+    if (!removed.length) return 0;
+    this.items = this.items.filter((m) => !gone(m));
+    for (const m of removed) this.col?.remove(m.id);
+    this.save();
+    return removed.length;
   }
 
   private save(): void {
@@ -46,6 +73,7 @@ export class MemoryStore {
     if (!this.items.some((m) => m.id === item.id)) {
       this.items.push(item);
       this.items.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      this.col?.put(item.id, item);
       this.save();
     }
     return item;
@@ -70,12 +98,13 @@ export class MemoryStore {
       createdAt: new Date().toISOString(),
     };
     this.items.push(item);
+    this.col?.put(item.id, item);
+    this.save();
     const mine = this.items.filter((m) => m.agentId === agentId && m.endUser === endUser);
     if (mine.length > MAX_PER_VISITOR) {
-      const drop = new Set(mine.slice(0, mine.length - MAX_PER_VISITOR).map((m) => m.id));
-      this.items = this.items.filter((m) => !drop.has(m.id));
+      const old = new Set(mine.slice(0, mine.length - MAX_PER_VISITOR).map((m) => m.id));
+      this.drop((m) => old.has(m.id));
     }
-    this.save();
     return item;
   }
 
@@ -93,25 +122,16 @@ export class MemoryStore {
 
   /** Removes one fact. Returns false when it doesn't exist. */
   remove(id: string): boolean {
-    const before = this.items.length;
-    this.items = this.items.filter((m) => m.id !== id);
-    if (this.items.length === before) return false;
-    this.save();
-    return true;
+    return this.drop((m) => m.id === id) > 0;
   }
 
   /** "Forget me": removes everything about a visitor, for one agent or (without agentId) for all. */
   forget(endUser: string, agentId?: string): number {
-    const before = this.items.length;
-    this.items = this.items.filter((m) => !(m.endUser === endUser && (!agentId || m.agentId === agentId)));
-    if (this.items.length !== before) this.save();
-    return before - this.items.length;
+    return this.drop((m) => m.endUser === endUser && (!agentId || m.agentId === agentId));
   }
 
   /** When an agent is deleted, what it remembered goes with it. */
   forgetAgent(agentId: string): void {
-    const before = this.items.length;
-    this.items = this.items.filter((m) => m.agentId !== agentId);
-    if (this.items.length !== before) this.save();
+    this.drop((m) => m.agentId === agentId);
   }
 }

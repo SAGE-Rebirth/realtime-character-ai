@@ -6,9 +6,10 @@
  * meaning (embeddings) and by shared words (BM25), and merges the two rankings, so it still works
  * when the embedding service is out of quota or no key is set.
  *
- * Laptop profile: an index file plus one file of passages per document under data/knowledge/.
- * Everything is held in memory too, which is fine for a library of hundreds of documents. The class
- * is the seam for pgvector: the routes only use its public methods.
+ * Everything is held in memory, which is fine for a library of hundreds of documents, and saved
+ * either as files under data/knowledge/ (an index plus one file of passages per document) or, once
+ * attach() has been called, as rows in the database (see db.ts). Ranking happens here, in memory;
+ * moving it into SQL (pgvector) is the step to take when a library outgrows that.
  */
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
@@ -19,6 +20,7 @@ import type {
   KnowledgeSearchRequest,
   KnowledgeSearchResponse,
 } from "@metaavatar/protocol";
+import type { Collection, Database } from "../db";
 import { decodeVector, dot, type Embedder, encodeVector } from "./embedder";
 import { chunkText, extractText, htmlToText, SUPPORTED_EXTENSIONS, tidy, tokens, UnsupportedFileError } from "./text";
 
@@ -33,6 +35,13 @@ const WORD_COVERAGE = 0.55;
 interface StoredDoc extends KnowledgeDoc {
   /** Embedding model the vectors came from; a different model means they must be redone. */
   model?: string;
+}
+
+/** A document's passages as saved: text plus, when embedded, the vector as base64. */
+interface SavedPassages {
+  /** The document's id; only present on database rows. */
+  id?: string;
+  chunks: { text: string; vector?: string }[];
 }
 
 interface Passage {
@@ -73,6 +82,7 @@ export class KnowledgeStore {
   private docs: StoredDoc[] = [];
   private passages = new Map<string, Passage[]>();
   private jobs = new Set<Promise<void>>();
+  private cols: { docs: Collection<StoredDoc>; passages: Collection<SavedPassages> } | null = null;
 
   constructor(
     private dir: string | null,
@@ -87,29 +97,56 @@ export class KnowledgeStore {
       return;
     }
     for (const d of this.docs) {
-      if (d.status === "processing") {
-        // The API stopped while this document was being read.
-        d.status = "failed";
-        d.error = "Processing was interrupted. Remove this document and add it again.";
-        continue;
-      }
+      let saved: SavedPassages | undefined;
       try {
-        const file = JSON.parse(readFileSync(join(dir, `${d.id}.json`), "utf8")) as {
-          chunks: { text: string; vector?: string }[];
-        };
-        this.passages.set(
-          d.id,
-          file.chunks.map((c) => ({
-            text: c.text,
-            words: tokens(c.text),
-            vector: c.vector ? decodeVector(c.vector) : null,
-          })),
-        );
+        saved = JSON.parse(readFileSync(join(dir, `${d.id}.json`), "utf8")) as SavedPassages;
       } catch {
-        d.status = "failed";
-        d.error = "This document's saved text is missing. Remove it and add it again.";
+        // missing or unreadable: reported on the document below
+      }
+      this.restore(d, saved);
+    }
+  }
+
+  /** Puts a saved document back in memory, marking it failed when it can't be used. */
+  private restore(d: StoredDoc, saved: SavedPassages | undefined): void {
+    if (d.status === "processing") {
+      // The API stopped while this document was being read.
+      d.status = "failed";
+      d.error = "Processing was interrupted. Remove this document and add it again.";
+      return;
+    }
+    if (d.status !== "ready") return;
+    if (!Array.isArray(saved?.chunks)) {
+      d.status = "failed";
+      d.error = "This document's saved text is missing. Remove it and add it again.";
+      return;
+    }
+    this.passages.set(
+      d.id,
+      saved.chunks.map((c) => ({ text: c.text, words: tokens(c.text), vector: c.vector ? decodeVector(c.vector) : null })),
+    );
+  }
+
+  /** Switches to the database; with `importExisting`, the documents read from files are copied in. */
+  async attach(db: Database, importExisting: boolean): Promise<void> {
+    const cols = { docs: db.collection<StoredDoc>("knowledge_docs"), passages: db.collection<SavedPassages>("knowledge_passages") };
+    if (importExisting) {
+      for (const d of this.docs) {
+        cols.docs.put(d.id, d);
+        if (this.passages.has(d.id)) cols.passages.put(d.id, { id: d.id, ...this.savedPassages(d.id) });
+      }
+    } else {
+      const saved = new Map((await cols.passages.load()).map((p) => [p.id ?? "", p]));
+      this.docs = (await cols.docs.load()).filter((d) => d && typeof d.id === "string");
+      this.passages.clear();
+      for (const d of this.docs) {
+        const was = d.status;
+        this.restore(d, saved.get(d.id));
+        if (d.status !== was) cols.docs.put(d.id, d);
       }
     }
+    this.cols = cols;
+    this.dir = null;
   }
 
   // --- Reading ---------------------------------------------------------------------------------
@@ -179,7 +216,7 @@ export class KnowledgeStore {
       addedAt: new Date().toISOString(),
     };
     this.docs.push(doc);
-    this.saveIndex();
+    this.saveIndex(doc);
     const job = this.ingest(doc, read).finally(() => this.jobs.delete(job));
     this.jobs.add(job);
     return this.list().find((d) => d.id === doc.id)!;
@@ -212,7 +249,7 @@ export class KnowledgeStore {
             ? e.message.slice(0, 300)
             : "The document couldn't be read.";
     }
-    this.saveIndex();
+    this.saveIndex(doc);
   }
 
   /** Embeds a document's passages. A failure leaves the document usable with word matching only. */
@@ -243,7 +280,7 @@ export class KnowledgeStore {
     const doc = this.find(id);
     if (doc.status === "ready") {
       await this.embedDoc(doc);
-      this.saveIndex();
+      this.saveIndex(doc);
     }
     return this.list().find((d) => d.id === id)!;
   }
@@ -253,6 +290,8 @@ export class KnowledgeStore {
     this.docs = this.docs.filter((d) => d.id !== id);
     this.passages.delete(id);
     if (this.dir && existsSync(join(this.dir, `${id}.json`))) unlinkSync(join(this.dir, `${id}.json`));
+    this.cols?.docs.remove(id);
+    this.cols?.passages.remove(id);
     this.saveIndex();
   }
 
@@ -347,16 +386,25 @@ export class KnowledgeStore {
     renameSync(`${file}.tmp`, file);
   }
 
-  private saveIndex(): void {
+  /** Saves one changed document's details (database) or the whole index file. */
+  private saveIndex(changed?: StoredDoc): void {
+    if (changed && this.has(changed.id)) this.cols?.docs.put(changed.id, changed);
     this.write("index.json", { docs: this.docs });
   }
 
+  private savedPassages(id: string): SavedPassages {
+    return {
+      chunks: (this.passages.get(id) ?? []).map((p) => ({
+        text: p.text,
+        ...(p.vector ? { vector: encodeVector(p.vector) } : {}),
+      })),
+    };
+  }
+
   private saveDoc(id: string): void {
-    const chunks = (this.passages.get(id) ?? []).map((p) => ({
-      text: p.text,
-      ...(p.vector ? { vector: encodeVector(p.vector) } : {}),
-    }));
-    this.write(`${id}.json`, { chunks });
+    const saved = this.savedPassages(id);
+    this.cols?.passages.put(id, { id, ...saved });
+    this.write(`${id}.json`, saved);
   }
 }
 

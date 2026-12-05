@@ -11,7 +11,9 @@ from livekit import rtc
 from .protocol_models import (
     AgentState,
     AgentStateEvent,
+    CardEvent,
     Code,
+    ConfirmEvent,
     Emotion,
     EmotionEvent,
     FlushEvent,
@@ -19,6 +21,7 @@ from .protocol_models import (
     GestureEvent,
     Kind,
     Role,
+    SessionEndEvent,
     SessionWarningEvent,
     Source,
     SourcesEvent,
@@ -87,3 +90,41 @@ class EventPublisher:
         """Web pages the current answer draws on, as (title, url)."""
         items = [Source(id=url, title=title, kind=Kind.web, url=url) for title, url in pages[:8]]
         await self._send(SourcesEvent(v=1, ts=_now_ms(), type="agent.sources", sources=items))
+
+    async def card(
+        self,
+        card_id: str,
+        title: str,
+        body: str = "",
+        options: list[str] | None = None,
+        link: str = "",
+        link_label: str = "",
+    ) -> None:
+        """Something to read or pick on screen: a note, choices, or a link."""
+        # Only web links: anything else (javascript:, data:) must never reach a page as a link.
+        safe_link = link.strip() if link.strip().lower().startswith(("https://", "http://")) else ""
+        await self._send(
+            CardEvent(
+                v=1,
+                ts=_now_ms(),
+                type="agent.card",
+                id=card_id,
+                title=title.strip()[:120] or "Note",
+                body=body.strip()[:1200],
+                options=[o.strip()[:80] for o in (options or []) if isinstance(o, str) and o.strip()][:6],
+                link=safe_link[:500] or None,
+                linkLabel=(link_label.strip()[:40] or None) if safe_link else None,
+            )
+        )
+
+    async def confirm(self, request_id: str, title: str, detail: str = "") -> None:
+        """Asks the viewer for permission before the agent does something."""
+        await self._send(
+            ConfirmEvent(
+                v=1, ts=_now_ms(), type="tool.confirm", id=request_id, title=title[:160], detail=detail[:600]
+            )
+        )
+
+    async def session_end(self, reason: str = "") -> None:
+        """Tells the viewer's side the agent has ended the conversation."""
+        await self._send(SessionEndEvent(v=1, ts=_now_ms(), type="session.end", reason=reason[:200]))

@@ -24,12 +24,14 @@ import statistics
 import subprocess
 import tempfile
 import time
+import urllib.error
 import urllib.request
 import wave
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import numpy as np
+from agent_worker.platform_api import auth_headers
 from livekit import rtc
 
 SR = 48_000
@@ -160,11 +162,14 @@ def create_session(agent: str) -> dict[str, str]:
     req = urllib.request.Request(
         f"{API}/sessions",
         data=json.dumps({"agentId": agent}).encode(),
-        headers={"content-type": "application/json"},
+        # The API needs to know who is asking; this script runs beside the worker and uses its token.
+        headers={"content-type": "application/json", **auth_headers()},
         method="POST",
     )
     try:
         return json.loads(urllib.request.urlopen(req, timeout=5).read())
+    except urllib.error.HTTPError as e:
+        raise SystemExit(f"The API refused to start a conversation ({e.code}: {e.read().decode()[:200]}).") from None
     except OSError as e:
         raise SystemExit(f"Can't reach the API at {API} ({e}). Start everything first: make start") from None
 

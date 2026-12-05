@@ -17,7 +17,7 @@ import s from "../panels.module.css";
 /** The settings of a version in plain words, in the order of the editor's panels. */
 function describe(c: AgentDraft): [string, string][] {
   const tone = (v: number, low: string, mid: string, high: string) => (v < 0.35 ? low : v > 0.65 ? high : mid);
-  const avatar = c.avatar.kind === "vrm" ? decodeURIComponent(c.avatar.url.split("/").pop() ?? "VRM model") : "Studio character";
+  const avatar = c.avatar.kind === "procedural" ? "Studio character" : decodeURIComponent(c.avatar.url.split("/").pop()?.split("?")[0] ?? "Avatar file");
   return [
     ["Name", c.name],
     ["Role", c.role || "None"],

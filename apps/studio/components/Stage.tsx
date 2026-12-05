@@ -5,9 +5,9 @@
  * Owns the AvatarRuntime. Appearance props apply live, even mid-conversation.
  */
 import type { AvatarRuntime, Caption, PlaybackMode } from "@metaavatar/avatar-runtime";
-import type { AgentState, AvatarRef, Framing, Source } from "@metaavatar/protocol";
+import type { AgentState, AvatarRef, CardEvent, ConfirmEvent, CreateSessionResponse, Framing, Source } from "@metaavatar/protocol";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api } from "@/lib/api";
+import { API_URL, api } from "@/lib/api";
 import s from "./stage.module.css";
 
 export type StageMode = "idle" | "starting" | "live" | "mirror";
@@ -29,6 +29,8 @@ export interface StageProps {
   allowMirror?: boolean;
   /** "panel" fits a side column; "fill" takes the whole area. */
   variant?: "panel" | "fill";
+  /** Starts the conversation some other way than as the signed-in person (the public embed page). */
+  startSession?: () => Promise<CreateSessionResponse>;
 }
 
 const PLAYFUL_GESTURES = ["wave", "nod", "shrug", "explain", "point", "celebrate", "think"] as const;
@@ -83,6 +85,7 @@ export default function Stage({
   onModeChange,
   allowMirror = false,
   variant = "panel",
+  startSession,
 }: StageProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rtRef = useRef<AvatarRuntime | null>(null);
@@ -92,6 +95,13 @@ export default function Stage({
   const [agentState, setAgentState] = useState<AgentState>("idle");
   const [captions, setCaptions] = useState<Caption[]>([]);
   const [sources, setSources] = useState<Source[]>([]);
+  // What the agent put on screen: a card to read or pick from, and a question asking permission.
+  const [card, setCard] = useState<CardEvent | null>(null);
+  const [confirm, setConfirm] = useState<ConfirmEvent | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  // Whether this agent may be shown the camera or screen, and what is being shown right now.
+  const [vision, setVision] = useState(false);
+  const [sharing, setSharing] = useState({ camera: false, screen: false });
   const [micOn, setMicOn] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
@@ -117,13 +127,15 @@ export default function Stage({
     let disposed = false;
     let rt: AvatarRuntime | null = null;
     (async () => {
-      const { AvatarRuntime } = await import("@metaavatar/avatar-runtime");
+      const { AvatarRuntime, sendCredentialsTo } = await import("@metaavatar/avatar-runtime");
+      // Avatar files on our API need the sign-in cookie.
+      sendCredentialsTo(API_URL);
       if (disposed || !canvasRef.current) return;
       // Start with the avatar the agent actually uses. Starting with the built-in character and
       // swapping afterwards showed the wrong body for a moment on every page load.
       const wanted = avatarRef.current;
       const base = { canvas: canvasRef.current, framing, playbackMode };
-      setLoading(wanted.kind === "vrm" ? "Loading avatar…" : "Setting the stage…");
+      setLoading(wanted.kind !== "procedural" ? "Loading avatar…" : "Setting the stage…");
       try {
         rt = await AvatarRuntime.create({ ...base, avatar: wanted });
         appliedAvatar.current = JSON.stringify(wanted);
@@ -150,10 +162,23 @@ export default function Stage({
         });
       });
       rt.on("state", setAgentState);
+      rt.on("card", setCard);
+      rt.on("confirm", setConfirm);
+      rt.on("sharing", setSharing);
+      rt.on("ended", () => {
+        // The agent said goodbye and closed the conversation.
+        setNotice("The conversation has ended.");
+        void rt?.disconnect();
+      });
       rt.on("warning", (w) => setError(w.message));
       rt.on("error", (e) => setError(e.message));
       rt.on("connection", (c) => {
-        if (c === "disconnected") setMode("idle");
+        if (c !== "disconnected") return;
+        setMode("idle");
+        setAgentState("idle");
+        setCard(null);
+        setConfirm(null);
+        setSharing({ camera: false, screen: false });
       });
       setReady(true);
       setLoading(null);
@@ -178,7 +203,7 @@ export default function Stage({
     const rt = rtRef.current;
     if (!ready || !rt || appliedAvatar.current === avatarKey) return;
     appliedAvatar.current = avatarKey;
-    setLoading(avatar.kind === "vrm" ? "Loading avatar…" : null);
+    setLoading(avatar.kind !== "procedural" ? "Loading avatar…" : null);
     rt.setAvatar(avatar)
       .then(() => setLoading(null))
       .catch(() => {
@@ -191,7 +216,8 @@ export default function Stage({
 
   // The first time a model is shown, take a small portrait of it for the avatar lists.
   useEffect(() => {
-    if (!ready || loading || avatar.kind !== "vrm") return;
+    // Not on an embedded page: its visitor isn't signed in and can't save anything.
+    if (!ready || loading || avatar.kind !== "vrm" || startSession) return;
     const url = avatar.url;
     let cancelled = false;
     const t = setTimeout(() => {
@@ -219,9 +245,13 @@ export default function Stage({
     setError(null);
     setCaptions([]);
     setSources([]);
+    setCard(null);
+    setConfirm(null);
+    setNotice(null);
     setMode("starting");
     try {
-      const sess = await api.session(agentId, version);
+      const sess = startSession ? await startSession() : await api.session(agentId, version);
+      setVision(Boolean(sess.agent.vision));
       const joined = await rt.connect(sess.livekitUrl, sess.token);
       setMicOn(joined.mic);
       if (!joined.mic && joined.micError) setError(describeError(joined.micError));
@@ -244,7 +274,7 @@ export default function Stage({
       setMode("idle");
       await rt.disconnect().catch(() => undefined);
     }
-  }, [agentId, version, configStamp, setMode]);
+  }, [agentId, version, configStamp, setMode, startSession]);
 
   const stop = useCallback(async () => {
     const rt = rtRef.current;
@@ -299,6 +329,47 @@ export default function Stage({
     };
   }, [agentId]);
 
+  // A permission question the viewer leaves unanswered counts as "no" on the agent's side after
+  // 45 seconds, so it is taken off the screen then too.
+  useEffect(() => {
+    if (!confirm) return;
+    const t = setTimeout(() => setConfirm(null), 45_000);
+    return () => clearTimeout(t);
+  }, [confirm]);
+
+  const answer = useCallback(
+    (ok: boolean) => {
+      if (!confirm) return;
+      void rtRef.current?.answerConfirm(confirm.id, ok).catch((err: unknown) => setError(describeError(err)));
+      setConfirm(null);
+    },
+    [confirm],
+  );
+  const choose = useCallback((option: string) => {
+    setCard(null);
+    void rtRef.current?.sendText(option).catch((err: unknown) => setError(describeError(err)));
+  }, []);
+  const share = useCallback(async (what: "camera" | "screen", on: boolean) => {
+    const rt = rtRef.current;
+    if (!rt) return;
+    setError(null);
+    try {
+      if (what === "camera") await rt.setCamera(on);
+      else await rt.setScreenShare(on);
+    } catch (err) {
+      const name = err instanceof Error ? err.name : "";
+      // Closing the browser's "choose what to share" box is not an error.
+      if (what === "screen" && (name === "NotAllowedError" || name === "AbortError")) return;
+      setError(
+        name === "NotAllowedError"
+          ? "The camera is blocked for this page. Allow it in the browser's site settings."
+          : name === "NotFoundError"
+            ? "No camera found."
+            : describeError(err),
+      );
+    }
+  }, []);
+
   const live = mode === "live";
   const stale = live && configStamp !== undefined && stampAtStart !== undefined && configStamp !== stampAtStart;
 
@@ -336,6 +407,48 @@ export default function Stage({
           )}
         </div>
         {loading && <div className={s.loading}>{loading}</div>}
+        {live && (card || confirm) && (
+          // Clicks here are for the card, not for making the avatar react.
+          <div className={s.overlay} onClick={(e) => e.stopPropagation()} onPointerMove={(e) => e.stopPropagation()}>
+            {confirm && (
+              <div className={s.card} role="alertdialog" aria-label="Permission needed">
+                <p className={s.cardTitle}>{confirm.title}</p>
+                {confirm.detail && <p className={s.cardBody}>{confirm.detail}</p>}
+                <div className={s.cardActions}>
+                  <button className={s.cardPrimary} onClick={() => answer(true)}>
+                    Allow
+                  </button>
+                  <button className={s.cardButton} onClick={() => answer(false)}>
+                    Don't allow
+                  </button>
+                </div>
+              </div>
+            )}
+            {card && (
+              <div className={s.card} role="group" aria-label={card.title}>
+                <button className={s.cardClose} aria-label="Close" onClick={() => setCard(null)}>
+                  ×
+                </button>
+                <p className={s.cardTitle}>{card.title}</p>
+                {card.body && <p className={s.cardBody}>{card.body}</p>}
+                {(card.options.length > 0 || card.link) && (
+                  <div className={s.cardActions}>
+                    {card.options.map((o) => (
+                      <button key={o} className={s.cardButton} onClick={() => choose(o)}>
+                        {o}
+                      </button>
+                    ))}
+                    {card.link && (
+                      <a className={s.cardPrimary} href={card.link} target="_blank" rel="noopener noreferrer">
+                        {card.linkLabel || "Open link"}
+                      </a>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
         <div className={s.captions} aria-live="polite">
           {captions.slice(-3).map((c) => (
             <p key={c.id} className={c.role === "user" ? s.capUser : s.capAgent}>
@@ -366,6 +479,11 @@ export default function Stage({
       {error && (
         <p className={s.error} role="alert">
           {error}
+        </p>
+      )}
+      {notice && !live && (
+        <p className={s.stale} role="status">
+          {notice}
         </p>
       )}
 
@@ -426,6 +544,16 @@ export default function Stage({
               <button className={s.ghost} aria-pressed={!micOn} onClick={() => void toggleMic()}>
                 {micOn ? "Mute" : "Unmute"}
               </button>
+              {vision && (
+                <>
+                  <button className={s.ghost} aria-pressed={sharing.camera} onClick={() => void share("camera", !sharing.camera)}>
+                    {sharing.camera ? "Stop camera" : "Camera"}
+                  </button>
+                  <button className={s.ghost} aria-pressed={sharing.screen} onClick={() => void share("screen", !sharing.screen)}>
+                    {sharing.screen ? "Stop sharing" : "Share screen"}
+                  </button>
+                </>
+              )}
               <form className={s.chat} onSubmit={send}>
                 <input
                   className={s.input}

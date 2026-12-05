@@ -1,0 +1,37 @@
+.page {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 24px 16px;
+  background: var(--paper);
+}
+.card {
+  width: min(420px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 28px;
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-panel);
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 700;
+}
+.title {
+  margin: 6px 0 0;
+  font-size: 24px;
+  line-height: 1.2;
+}
+.lead {
+  margin: 0;
+  color: var(--ink-2);
+}
+.foot {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink-3);
+}

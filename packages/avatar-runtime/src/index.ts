@@ -1,4 +1,6 @@
 export { AvatarRuntime } from "./runtime";
+export { sendCredentialsTo } from "./avatar/credentials";
+export { portraitMotion, portraitShape } from "./avatar/portrait";
 export type { ConnectionStatus, RuntimeMetrics, RuntimeOptions } from "./runtime";
 export type { Caption } from "./session";
 export type { Framing } from "./scene";

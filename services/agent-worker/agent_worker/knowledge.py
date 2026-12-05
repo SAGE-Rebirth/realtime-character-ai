@@ -11,6 +11,8 @@ from dataclasses import dataclass
 
 import aiohttp
 
+from .platform_api import auth_headers
+
 log = logging.getLogger(__name__)
 
 NO_RESULTS = (
@@ -40,6 +42,7 @@ async def search_documents(
             http.post(
                 f"{api_url.rstrip('/')}/knowledge/search",
                 json={"query": query[:1000], "documentIds": document_ids, "limit": limit},
+                headers=auth_headers(),
             ) as res,
         ):
             res.raise_for_status()

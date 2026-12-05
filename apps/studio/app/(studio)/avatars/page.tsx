@@ -7,7 +7,8 @@ import AvatarPicker from "@/components/AvatarPicker";
 import GesturePad from "@/components/GesturePad";
 import Stage from "@/components/Stage";
 import { usePersisted } from "@/lib/usePersisted";
-import { PageHeader, Section, Tag, ui } from "@/components/ui";
+import Link from "next/link";
+import { btn, PageHeader, Section, ui } from "@/components/ui";
 import s from "./avatars.module.css";
 
 export default function AvatarsPage() {
@@ -20,7 +21,7 @@ export default function AvatarsPage() {
     <div className={s.page}>
       <PageHeader
         title="Avatars"
-        lead="The bodies your agents perform with. Pick one to see it on the stage, add your own VRM characters, and assign them to agents under Appearance."
+        lead="The bodies your agents perform with. Pick one to see it on the stage, add your own VRM characters or make a portrait in the Forge, and assign them to agents under Appearance."
       />
       <div className={s.grid}>
         <div className={s.side}>
@@ -31,12 +32,15 @@ export default function AvatarsPage() {
             <GesturePad runtime={runtime} />
           </Section>
           <Section title="Create from a photo" help="Turn a photo or a character drawing into an avatar, with consent checks for real people.">
-            <p>
-              <Tag>Planned for phase 4</Tag>
-            </p>
             <p className={ui.help}>
-              Until then, VRoid Studio (free) makes stylised characters you can export as VRM and add above.
+              The Forge makes a talking portrait from one picture of a face in about a minute. For a full-body 3D
+              character, VRoid Studio (free) makes stylised characters you can export as VRM and add above.
             </p>
+            <div>
+              <Link href="/forge" className={btn("primary")}>
+                Open the Avatar Forge
+              </Link>
+            </div>
           </Section>
         </div>
         <div className={s.stage}>

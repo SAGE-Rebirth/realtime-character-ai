@@ -56,7 +56,7 @@ export default function Home() {
       action: { label: "Open Personality", href: `${open}/personality` },
     },
     {
-      done: own.some((a) => a.avatar.kind === "vrm"),
+      done: own.some((a) => a.avatar.kind !== "procedural"),
       title: "Choose a voice and a body",
       text: "Listen to the voices and pick one, then choose an avatar and play its gestures.",
       action: { label: "Open Appearance", href: `${open}/appearance` },

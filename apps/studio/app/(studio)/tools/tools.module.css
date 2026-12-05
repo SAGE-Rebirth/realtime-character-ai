@@ -1,0 +1,122 @@
+.page {
+  max-width: 900px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.list {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  border-top: 1px solid var(--rule);
+}
+.list:empty {
+  display: none;
+}
+.item {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--rule);
+}
+.itemHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.itemMain {
+  flex: 1 1 260px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-wrap: anywhere;
+}
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 640px;
+  padding: 16px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-control);
+  background: var(--panel-2);
+}
+.formTitle {
+  margin: 0;
+  font-size: 15px;
+}
+.params {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.param {
+  display: grid;
+  grid-template-columns: minmax(110px, 1fr) 110px minmax(120px, 1.4fr) auto auto;
+  gap: 6px;
+  align-items: center;
+}
+.req {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.try {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 10px;
+  border-radius: var(--r-control);
+  background: var(--panel-2);
+}
+.try > input {
+  flex: 1 1 140px;
+}
+.result {
+  flex-basis: 100%;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--r-control);
+  background: var(--bad-soft);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.result[data-ok="true"] {
+  background: var(--jade-soft);
+}
+.tableWrap {
+  overflow-x: auto;
+}
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.table th,
+.table td {
+  padding: 8px 12px 8px 0;
+  border-bottom: 1px solid var(--rule);
+  text-align: left;
+  vertical-align: top;
+}
+.table th {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+.detail {
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .param {
+    grid-template-columns: 1fr 1fr;
+  }
+}

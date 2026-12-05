@@ -24,9 +24,13 @@ class Settings:
     livekit_api_key: str
     livekit_api_secret: str
     platform_api_url: str
+    service_token: str
 
 
 def load_settings() -> Settings:
+    from .platform_api import derive_service_token
+
+    livekit_api_secret = os.environ.get("LIVEKIT_API_SECRET", "secret")
     return Settings(
         # LIVE_MODEL_API_KEY wins over GEMINI_API_KEY, so a dedicated live key can sit in .env while an
         # older GEMINI_API_KEY is still exported in the shell.
@@ -39,10 +43,13 @@ def load_settings() -> Settings:
         default_voice=os.environ.get("GEMINI_VOICE", "Kore"),
         livekit_url=os.environ.get("LIVEKIT_URL", "ws://localhost:7880"),
         livekit_api_key=os.environ.get("LIVEKIT_API_KEY", "devkey"),
-        livekit_api_secret=os.environ.get("LIVEKIT_API_SECRET", "secret"),
-        # Where the worker reaches the platform API (knowledge-base search).
+        livekit_api_secret=livekit_api_secret,
+        # Where the worker reaches the platform API (conversation settings, documents, memory).
         platform_api_url=os.environ.get("PLATFORM_API_URL")
         or f"http://localhost:{os.environ.get('API_PORT', '8787')}",
+        # What the worker sends to the API as its bearer token (see platform_api.py).
+        service_token=(os.environ.get("SERVICE_TOKEN") or "").strip()
+        or derive_service_token(livekit_api_secret),
     )
 
 

@@ -30,6 +30,19 @@ Put a file named `<model file>.json` next to the model, for example `Teacher.vrm
 Studio shows the name in the list, and the path, licence and source when the model is selected.
 Always record the licence: it is the only proof of what we are allowed to do with a model.
 
+## Portraits from the Avatar Forge
+
+Studio's **Avatar Forge** (menu: Build → Avatar Forge) makes a talking portrait from one picture of
+a face. A kept portrait is two files here:
+
+- `<name>.portrait.jpg` (or `.png`): the picture.
+- `<name>.portrait.jpg.json`: its name, the five marks on the face (`rig`), where it came from, and
+  the id of its consent record.
+
+Portraits are pictures of people's faces, so they are git-ignored (`*.portrait.*`) and never
+committed. Don't copy a portrait in by hand: the Forge's consent record and picture check are what
+make it allowed. A portrait without valid marks in its notes file is not listed.
+
 ## What a model needs to work well
 
 - VRM 0.x or VRM 1.0 (both are supported), up to 80 MB.

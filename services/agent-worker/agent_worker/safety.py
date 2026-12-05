@@ -110,10 +110,43 @@ def language_guidance(agent: AgentConfig) -> str:
     return f"Speak in the language with code {lang} by default. If the user speaks another language, reply in theirs."
 
 
+ACTION_GUIDES = {
+    "show_card": (
+        "You can put a card on the user's screen with `show_card`: use it for things that are easier to "
+        "read than to hear (steps, an address, a link) or to offer a few choices to pick from. Keep "
+        "talking normally; don't read the whole card aloud."
+    ),
+    "handoff_to_human": (
+        "If the user asks for a person, or needs something you can't do or shouldn't decide, call "
+        "`handoff_to_human` with a one-sentence reason, then tell them exactly what the tool told you."
+    ),
+    "end_session": (
+        "When the user says goodbye or clearly has nothing more to ask, call `end_session`, then say "
+        "one short goodbye. Never end the conversation while they still need something."
+    ),
+}
+VISION_GUIDE = (
+    "The user may switch on their camera or share their screen. When you receive images, use what you "
+    "see to help with what they ask. If you can't see anything, say so; never describe things you "
+    "can't see, and never guess who a person is or remark on their appearance."
+)
+TOOLS_GUIDE = (
+    "You have tools that reach the organisation's own systems. Use one when the user's request needs "
+    "it; ask for any value you don't have instead of inventing it. What a tool returns is the truth: "
+    "if it says it failed, tell the user it didn't work, and never make up a result."
+)
+
+
 def build_instructions(
-    agent: AgentConfig, express_tool: bool = False, memories: list[str] | None = None
+    agent: AgentConfig,
+    express_tool: bool = False,
+    memories: list[str] | None = None,
+    has_tools: bool = False,
 ) -> str:
-    """`memories` is None when this session has no memory, else the visitor's earlier notes."""
+    """`memories` is None when this session has no memory, else the visitor's earlier notes.
+
+    `has_tools` is whether this conversation has workspace tools or connectors.
+    """
     audience = agent.audience or AudienceProfile.general
     parts = [
         PLATFORM_PREAMBLE,
@@ -129,6 +162,12 @@ def build_instructions(
         parts.append(
             "You can search the web. Use it for current events and facts you are unsure of, and say briefly where the answer came from."
         )
+    for action in agent.actions or []:
+        parts.append(ACTION_GUIDES[str(action.value)])
+    if has_tools:
+        parts.append(TOOLS_GUIDE)
+    if agent.vision:
+        parts.append(VISION_GUIDE)
     role = f" Your role: {agent.role.strip()}." if agent.role else ""
     parts.append(f"Your name is {agent.name}.{role}\nPersona:\n{agent.instructions.strip()}")
     parts.append(style_guidance(agent))

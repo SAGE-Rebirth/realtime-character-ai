@@ -9,6 +9,9 @@
     "AvatarEvent": {
       "$ref": "#/$defs/AvatarEvent"
     },
+    "ClientEvent": {
+      "$ref": "#/$defs/ClientEvent"
+    },
     "CreateSessionRequest": {
       "$ref": "#/$defs/CreateSessionRequest"
     },
@@ -105,6 +108,155 @@
                 "kind"
               ],
               "title": "ProceduralAvatarRef"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "portrait"
+                },
+                "url": {
+                  "type": "string"
+                },
+                "rig": {
+                  "type": "object",
+                  "properties": {
+                    "aspect": {
+                      "type": "number",
+                      "minimum": 0.3,
+                      "maximum": 3
+                    },
+                    "leftEye": {
+                      "type": "object",
+                      "properties": {
+                        "x": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "y": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        }
+                      },
+                      "required": [
+                        "x",
+                        "y"
+                      ],
+                      "title": "PortraitPoint"
+                    },
+                    "rightEye": {
+                      "type": "object",
+                      "properties": {
+                        "x": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "y": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        }
+                      },
+                      "required": [
+                        "x",
+                        "y"
+                      ],
+                      "title": "PortraitPoint"
+                    },
+                    "mouthLeft": {
+                      "type": "object",
+                      "properties": {
+                        "x": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "y": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        }
+                      },
+                      "required": [
+                        "x",
+                        "y"
+                      ],
+                      "title": "PortraitPoint"
+                    },
+                    "mouthRight": {
+                      "type": "object",
+                      "properties": {
+                        "x": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "y": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        }
+                      },
+                      "required": [
+                        "x",
+                        "y"
+                      ],
+                      "title": "PortraitPoint"
+                    },
+                    "chin": {
+                      "type": "object",
+                      "properties": {
+                        "x": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "y": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        }
+                      },
+                      "required": [
+                        "x",
+                        "y"
+                      ],
+                      "title": "PortraitPoint"
+                    },
+                    "eyeSize": {
+                      "default": 1,
+                      "type": "number",
+                      "minimum": 0.5,
+                      "maximum": 2.5
+                    },
+                    "mouthOpen": {
+                      "default": 1,
+                      "type": "number",
+                      "minimum": 0.4,
+                      "maximum": 1.6
+                    }
+                  },
+                  "required": [
+                    "aspect",
+                    "leftEye",
+                    "rightEye",
+                    "mouthLeft",
+                    "mouthRight",
+                    "chin"
+                  ],
+                  "title": "PortraitRig"
+                }
+              },
+              "required": [
+                "kind",
+                "url",
+                "rig"
+              ],
+              "title": "PortraitAvatarRef"
             }
           ]
         },
@@ -167,6 +319,40 @@
           }
         },
         "memory": {
+          "default": false,
+          "type": "boolean"
+        },
+        "actions": {
+          "default": [],
+          "maxItems": 3,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "show_card",
+              "handoff_to_human",
+              "end_session"
+            ],
+            "title": "AgentAction"
+          }
+        },
+        "tools": {
+          "default": [],
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "connectors": {
+          "default": [],
+          "maxItems": 10,
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "vision": {
           "default": false,
           "type": "boolean"
         }
@@ -456,8 +642,154 @@
             "sources"
           ],
           "title": "SourcesEvent"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "v": {
+              "type": "number",
+              "const": 1
+            },
+            "ts": {
+              "type": "number",
+              "description": "Sender clock, ms since epoch"
+            },
+            "type": {
+              "type": "string",
+              "const": "agent.card"
+            },
+            "id": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string",
+              "maxLength": 120
+            },
+            "body": {
+              "default": "",
+              "type": "string",
+              "maxLength": 1200
+            },
+            "options": {
+              "default": [],
+              "maxItems": 6,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 80
+              }
+            },
+            "link": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "linkLabel": {
+              "type": "string",
+              "maxLength": 40
+            }
+          },
+          "required": [
+            "v",
+            "ts",
+            "type",
+            "id",
+            "title"
+          ],
+          "title": "CardEvent"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "v": {
+              "type": "number",
+              "const": 1
+            },
+            "ts": {
+              "type": "number",
+              "description": "Sender clock, ms since epoch"
+            },
+            "type": {
+              "type": "string",
+              "const": "tool.confirm"
+            },
+            "id": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string",
+              "maxLength": 160
+            },
+            "detail": {
+              "default": "",
+              "type": "string",
+              "maxLength": 600
+            }
+          },
+          "required": [
+            "v",
+            "ts",
+            "type",
+            "id",
+            "title"
+          ],
+          "title": "ConfirmEvent"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "v": {
+              "type": "number",
+              "const": 1
+            },
+            "ts": {
+              "type": "number",
+              "description": "Sender clock, ms since epoch"
+            },
+            "type": {
+              "type": "string",
+              "const": "session.end"
+            },
+            "reason": {
+              "default": "",
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          "required": [
+            "v",
+            "ts",
+            "type"
+          ],
+          "title": "SessionEndEvent"
         }
       ]
+    },
+    "ClientEvent": {
+      "type": "object",
+      "properties": {
+        "v": {
+          "type": "number",
+          "const": 1
+        },
+        "type": {
+          "type": "string",
+          "const": "tool.confirm.reply"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "ok": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "v",
+        "type",
+        "id",
+        "ok"
+      ],
+      "title": "ClientEvent"
     },
     "CreateSessionRequest": {
       "type": "object",
@@ -477,6 +809,18 @@
         "endUserRef": {
           "type": "string",
           "maxLength": 200
+        },
+        "embedKey": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "embedOrigin": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "endUserToken": {
+          "type": "string",
+          "maxLength": 600
         }
       },
       "required": [
@@ -552,8 +896,161 @@
                     "kind"
                   ],
                   "title": "ProceduralAvatarRef"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "portrait"
+                    },
+                    "url": {
+                      "type": "string"
+                    },
+                    "rig": {
+                      "type": "object",
+                      "properties": {
+                        "aspect": {
+                          "type": "number",
+                          "minimum": 0.3,
+                          "maximum": 3
+                        },
+                        "leftEye": {
+                          "type": "object",
+                          "properties": {
+                            "x": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1
+                            },
+                            "y": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1
+                            }
+                          },
+                          "required": [
+                            "x",
+                            "y"
+                          ],
+                          "title": "PortraitPoint"
+                        },
+                        "rightEye": {
+                          "type": "object",
+                          "properties": {
+                            "x": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1
+                            },
+                            "y": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1
+                            }
+                          },
+                          "required": [
+                            "x",
+                            "y"
+                          ],
+                          "title": "PortraitPoint"
+                        },
+                        "mouthLeft": {
+                          "type": "object",
+                          "properties": {
+                            "x": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1
+                            },
+                            "y": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1
+                            }
+                          },
+                          "required": [
+                            "x",
+                            "y"
+                          ],
+                          "title": "PortraitPoint"
+                        },
+                        "mouthRight": {
+                          "type": "object",
+                          "properties": {
+                            "x": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1
+                            },
+                            "y": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1
+                            }
+                          },
+                          "required": [
+                            "x",
+                            "y"
+                          ],
+                          "title": "PortraitPoint"
+                        },
+                        "chin": {
+                          "type": "object",
+                          "properties": {
+                            "x": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1
+                            },
+                            "y": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1
+                            }
+                          },
+                          "required": [
+                            "x",
+                            "y"
+                          ],
+                          "title": "PortraitPoint"
+                        },
+                        "eyeSize": {
+                          "default": 1,
+                          "type": "number",
+                          "minimum": 0.5,
+                          "maximum": 2.5
+                        },
+                        "mouthOpen": {
+                          "default": 1,
+                          "type": "number",
+                          "minimum": 0.4,
+                          "maximum": 1.6
+                        }
+                      },
+                      "required": [
+                        "aspect",
+                        "leftEye",
+                        "rightEye",
+                        "mouthLeft",
+                        "mouthRight",
+                        "chin"
+                      ],
+                      "title": "PortraitRig"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "url",
+                    "rig"
+                  ],
+                  "title": "PortraitAvatarRef"
                 }
               ]
+            },
+            "vision": {
+              "default": false,
+              "type": "boolean"
             }
           },
           "required": [

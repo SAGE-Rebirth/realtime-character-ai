@@ -17,9 +17,9 @@ cloud or paid-plan budget and wait until it exists.
 |---|---|---|
 | 0 | Foundations: monorepo, local stack, protocol, CI | **Done**. CI has not run on GitHub yet |
 | 1 | Core loop: Gemini Live agent + 3D avatar, lip-sync, barge-in | **Mostly done**: 4 of 6 acceptance checks met |
-| 2 | Persona Studio: agents as configuration | **Mostly done**: knowledge base and memory built; accounts and custom voices left |
-| 3 | Interaction surface: vision, tools, widget, API, meetings | Not started (Studio pages planned) |
-| 4 | Avatar Forge: avatar from a photo or character art | Not started |
+| 2 | Persona Studio: agents as configuration | **Mostly done**: knowledge base, memory, accounts and the database built; custom voices left |
+| 3 | Interaction surface: vision, tools, widget, API, meetings | **Done except the meeting bot** (14 November 2026) |
+| 4 | Avatar Forge: avatar from a photo or character art | **First path done** (17 November 2026): talking portraits from one picture. The 3D-from-a-photo path is not started |
 | 5 | Safety and compliance hardening (release gate) | Partly done: platform rules and audiences |
 | 6 | Production readiness | Not started |
 | 7 | Vertical packs | Not started (starter templates exist) |
@@ -165,15 +165,13 @@ avatar and documents) in Studio, and both give grounded, cited answers on the st
 
 ### Left to do
 **Knowledge base, next steps** 💻
-- [ ] Move the index from files under `data/knowledge/` to Postgres + pgvector (`make infra-full`
-  runs it), together with the agent store. `KnowledgeStore` is the only class to replace.
+- [x] The index is saved in Postgres (14 November 2026). Ranking still happens in memory.
 - [ ] Ingestion as its own service (`services/ingest`) once uploads are large or many; today it
   runs inside the API process.
 - [ ] Per-agent test console ("which passages would *this agent* use?"); today it searches the
   whole library.
 - [ ] Text recognition for scanned PDFs; re-fetch web pages on a schedule.
-- [ ] The worker reaches the API without credentials (fine on one laptop). Add a service token
-  when accounts arrive.
+- [x] The worker reaches the API with a service token (14 November 2026).
 
 **Web search and its citations** 💻
 - [x] Worker forwards Gemini's search citations as `agent.sources` events
@@ -187,17 +185,28 @@ avatar and documents) in Studio, and both give grounded, cited answers on the st
 - [ ] A summary job after each session (today the agent saves notes itself with `remember`).
 - [ ] A "forget me" control for visitors on embedded pages (today it is in Studio's Memory panel
   and the `DELETE /memory` route).
-- [ ] Move `data/memory.json` to Postgres with the other stores.
+- [x] Memory is in Postgres with the other stores (14 November 2026).
 
-**Database** 💻 *(next: the data is still files)*
-- [ ] Move agents, memory and the knowledge index from files under `data/` to Postgres + pgvector
-  (already defined in `compose.yaml` under the `full` profile, not used yet). Add it to the `app`
-  profile once the stores use it, with migrations and a backup command.
+**Database** 💻 *(done 14 November 2026)*
+- [x] Accounts, agents, memory, the knowledge index, tools and the activity log are in Postgres
+  (`services/api/src/db.ts`). `make start` and `make docker` both run it; the first start copied
+  in what was under `data/`. `DATABASE_URL=off` keeps files instead.
+- [x] One table per store: an id, the record as JSON, and when it changed. Stores keep a copy in
+  memory and write every change through.
+- [ ] Limit: one API process per database (each reads the tables once, at start).
+- [ ] Search still ranks in memory. Moving it into SQL (pgvector) is for when a library outgrows that.
+- [ ] A backup command, and columns pulled out of the JSON where SQL queries need them.
 
-**Accounts and teams** 💻
-- [ ] Sign-in for Studio, organisations, members and roles (owner, editor, viewer).
-- [ ] Move the agent store from `data/agents.json` to Postgres (same `AgentStore` interface).
-- [ ] Use agent ids and versions scoped per organisation in the API.
+**Accounts and teams** 💻 *(done 14 November 2026)*
+- [x] Sign-in for Studio. The first account is the owner; the owner adds and removes members.
+  Passwords hashed with scrypt; sessions are HttpOnly cookies that can be ended from the server.
+- [x] Every API route needs a sign-in, an API key (`Authorization: Bearer mak_...`) or the worker's
+  service token. Only health, sign-in and the embed routes are public.
+- [x] The worker collects a conversation's settings from the API; they are no longer in the
+  visitor's LiveKit token, where the visitor could read the instructions.
+- [ ] One shared workspace. Organisations, and roles beyond owner and member, are not built.
+- [ ] No password reset by email: the owner removes and re-adds the person.
+- [ ] Sign-in attempts are limited per address, in memory (resets when the API restarts).
 
 **Custom voices** 💰 *(GPU for good quality; a CPU bake-off is possible)*
 - [ ] Bake-off of open-weight text-to-speech models (licence, latency, quality).
@@ -219,19 +228,48 @@ avatar and documents) in Studio, and both give grounded, cited answers on the st
 **Done when:** a customer pastes one snippet on their site and gets a working, tool-using, camera-
 and screen-aware avatar restricted to their domain, and the same agent can join a Meet call.
 
-- [ ] **Vision** 💻: camera and screen share → frames to Gemini; the avatar's gaze follows the user's
-  face (on-device landmarks, nothing stored).
-- [ ] **Tools** 💻: on-screen actions run in the client (cards, quizzes); backend tools with JSON
-  schema, signed webhooks, timeouts and confirm-before-act; built-ins `show_card`,
-  `handoff_to_human`, `end_session`. Studio pages: Tools, and the agent's Tools panel.
-- [ ] **Connectors (MCP)** 💻: MCP client in the worker, sign-in per workspace, allowlist per agent,
-  audit log.
-- [ ] **Embeddable widget** 💻: `<meta-avatar>` web component and iframe, publishable keys with
-  allowed domains, theming, mobile layout, ≤ 150 KB initial script.
-- [ ] **Public API and SDKs** 💻: React and JS SDKs, server-side end-user tokens, webhooks
-  (`session.ended`, `safety.event`, `handoff.requested`). Studio pages: Embed and API, and the agent's Embed panel.
-- [ ] **Meeting bot** 💻/💰: joins Meet, Zoom or Teams and publishes the avatar as its camera
-  (the meeting platforms' developer terms need checking).
+**State on 14 November 2026:** everything except the meeting bot is built. The first half of the
+"done" test was run by hand: a widget on a page from another site, an agent that called a tool,
+asked permission on screen, used a connector, showed a card, asked for a person and ended the
+conversation. The second half (joining a Meet call) is not built.
+
+### Done
+- [x] **Tools** 💻: `show_card`, `handoff_to_human` and `end_session` built in; your own tools as
+  web addresses with named values, a timeout (8 s), and "ask the visitor first" (a question on
+  their screen; only a clear yes runs the tool). Every call is signed and logged. The worker never
+  sees a tool's address or the signing secret: the API makes the call. Studio: Tools page, and the
+  agent's Tools tab. Verified live.
+- [x] **Connectors (MCP)** 💻: MCP client in the worker (streamable HTTP), a token per connector,
+  an allowlist of tools per connector, a tick-list per agent, calls recorded in the activity log.
+  A connector that is down is left out instead of stopping the conversation. Verified live against
+  a local MCP server.
+- [x] **Vision** 💻: the visitor's camera or shared screen reaches Gemini for agents with it
+  switched on (never for the kids audience). Verified live with a synthetic camera feed (the agent
+  named the colour shown). While the camera is on the avatar looks towards the visitor's face,
+  using the browser's own face detector where it has one; nothing is stored.
+- [x] **Embeddable widget** 💻: `<meta-avatar>` web component (`/widget.js`, 7 KB) and an iframe,
+  publishable keys with allowed sites, colour and label options, full screen on phones. The agent
+  loads only when the button is pressed; closing it hangs up. Verified on a page from another site.
+- [x] **Public API and SDK** 💻: API keys; `packages/sdk` with a browser client, a React component
+  and server helpers; visitor tokens signed by your server (`POST /embed/tokens`); webhooks
+  `session.ended` and `handoff.requested`, signed, retried three times, logged.
+
+### Left to do
+- [ ] **Meeting bot** 💻/💰: joins Meet, Zoom or Teams and publishes the avatar as its camera. Not
+  started: it needs a headless browser or the meeting platforms' paid developer programmes, and
+  their terms need checking first.
+- [ ] **Camera and screen sharing were not tried in a real browser by the builder** (the test
+  browser blocks capture). The path to the model was verified with a synthetic feed; the two
+  buttons and the browser's permission prompts need one manual check.
+- [ ] **Gaze following** only works where the browser has a face detector (Chrome with the Shape
+  Detection API). Elsewhere the avatar keeps its usual gaze. A bundled detector would fix that.
+- [ ] `safety.event` webhook: there is no safety event to send yet (Phase 5).
+- [ ] Connectors: sign-in flows (OAuth) per workspace; today a connector takes a bearer token.
+- [ ] MCP connectors and tools must be public addresses. `TOOLS_ALLOW_LOCAL=1` allows local ones
+  for development.
+- [ ] The SDK is a workspace package; it is not published to npm.
+- [ ] Embed "allowed websites" is enforced by browsers. A script outside a browser can claim any
+  site, as with any publishable key.
 
 ---
 
@@ -240,15 +278,62 @@ and screen-aware avatar restricted to their domain, and the same agent can join 
 **Done when:** one front-facing photo (with consent) or one character drawing becomes a usable
 avatar in under 10 minutes that passes QA and plays every gesture.
 
-- [ ] **LAM spike first** 💻 (from the first sprint list, still open): build one photoreal head from a
-  photo with LAM (Mac, else free Colab) and drive it with our agent's audio in the browser.
-  Licence review needed (FLAME is research-only).
-- [ ] Upload flow with consent and rights attestation; selfie flow with a liveness check.
-- [ ] Safety scan before any processing: CSAM hash matching, minor detection, public-figure checks.
-- [ ] `ForgeModel` interface with two paths: person photo → head → body template; character art →
-  image-to-3D → auto-rig. Open-weight model bake-off first 💰 (free Colab for experiments).
-- [ ] Face-shape transfer, optimisation (LODs, KTX2, meshopt), automated QA renders.
-- [ ] Studio: job progress, turntable preview, accept or regenerate (the Avatars page has a spot ready).
+**State on 17 November 2026:** met for a *portrait* avatar (head and shoulders), not yet for a
+full-body 3D avatar. One picture (a photo or a drawing) becomes an avatar that lip-syncs, blinks,
+moves its head and shows expressions, in about a minute, after a consent record and an automatic
+picture check, and it must pass a self-check before it can be kept. "Plays every gesture" holds as
+head movement only: a portrait has no arms.
+
+### Why a portrait first
+Every other route needs a GPU server, a paid service, or a model whose licence doesn't allow
+commercial use (LAM depends on FLAME, which is research-only). A portrait works by bending the
+picture itself in the viewer's browser: no GPU, no cost per minute, starts at once, works on phones,
+and it can never show a face other than the one in the picture. It is the laptop-budget version of
+the roadmap's "photo becomes avatar" and sits beside the 3D path, not instead of it.
+
+### Done
+- [x] **Portrait renderer** 💻 (`packages/avatar-runtime/src/avatar/portrait.ts`): one fragment
+  shader bends the picture from five marked points (`PortraitRig`): jaw and lips follow the
+  speech visemes, with the inside of the mouth painted in; lids close over the eyes; brows lift;
+  the head turns, nods and tilts; it breathes. The same motion signals as the 3D avatars drive it,
+  so emotions and gestures chosen from the reply still play. Verified live: during a real
+  conversation the mouth opened up to 0.87 with the agent's speech and stayed shut in silence.
+- [x] **Consent record** 💻: before a picture is accepted, the person says whose face it is (me, another
+  adult with their agreement, a drawn character) and ticks four confirmations worded for that case.
+  Only a signed-in person can start a job (an API key can't). The record is kept even when the
+  picture is deleted.
+- [x] **Picture check before any processing** 💻 (`services/api/src/forge.ts`): Gemini reports what
+  it sees (faces, apparent age, nudity, gore, photo or drawing) and fixed rules in code decide:
+  blocked (deleted on the spot), passed, or held for the owner. Anything the check couldn't look at
+  (no key, out of quota, slow, unreadable answer) goes to the owner, never through.
+  `FORGE_SCAN=off` sends no pictures to Google at all; the owner reviews each one.
+- [x] **Owner review** 💻: held pictures wait for the workspace owner, whose name is recorded with the
+  decision. A rejected picture is deleted.
+- [x] **Marking** 💻: five numbered marks on the picture, placed by the browser's face finder where it
+  has one, dragged (or moved with arrow keys) otherwise; the marks are checked to be a plausible
+  face (in Studio while marking, and again in the API); eye-size and mouth-opening sliders.
+- [x] **QA before keeping** 💻: "Add to my avatars" first renders the portrait with the mouth shut and
+  open and checks that the mouth area changes while the edges of the picture stay still.
+- [x] **Library** 💻: kept portraits are `<name>.portrait.jpg` (or `.png`) plus a notes file holding the
+  marks and the consent record id, in `assets/avatars/`, git-ignored. They appear under Avatars and
+  Appearance like any model, work on embeds through signed links, and their working copies are
+  deleted once kept, rejected or thrown away.
+- [x] **Studio** 💻: the Avatar Forge page (menu: Build → Avatar Forge): new avatar, check status,
+  review, marking with a live preview, "Make it talk", the gesture pad, keep or throw away (Undo).
+
+### Left to do
+- [ ] **3D avatar from a photo or drawing** (`ForgeModel`: head reconstruction or image-to-3D, then
+  auto-rig to our skeleton) 💰. Needs a GPU and an open-weight model bake-off with licences checked;
+  free Colab for experiments.
+- [ ] **LAM spike** 💻/💰: photoreal Gaussian-splat head. Licence review first (FLAME is research-only).
+- [ ] **CSAM hash matching** 💰/legal: membership of an industry hash-sharing programme. The Gemini
+  check is not a substitute; it is the reason pictures of apparent minors are blocked outright.
+- [ ] **Selfie with a liveness check** for "a photo of me", so the person really is the one in it.
+- [ ] **Public-figure check**: today it is a confirmation the person ticks.
+- [ ] **Portrait quality** 💻: hair and glasses close to the eyes can bend during a blink; a turn of more
+  than about 20° shows the trick. A small learned model could improve both later.
+- [ ] **Re-mark a kept portrait**: today, throw it away and make it again.
+- [ ] Optimisation of 3D models (LODs, KTX2, meshopt) belongs with the 3D path above.
 
 ---
 
@@ -312,9 +397,12 @@ Runs in parallel with the product phases. Only N0 fits the laptop budget.
 2. ~~**Knowledge base**~~: done on 13 November 2026. Phase 2's "done" test (two agents with
    different documents giving cited answers) can now be run by hand.
 3. ~~**Memory**~~: done on 13 November 2026. Web search and its citations still need a live test.
-4. **Accounts and the Postgres store:** needed before anyone else uses Studio.
-5. **LAM spike:** answers early whether photoreal heads are good enough before Phase 4.
-6. **Phase 3 widget and tools:** the first thing a customer would touch.
+4. ~~**Accounts and the Postgres store**~~: done on 14 November 2026.
+5. ~~**Phase 3 widget, tools, connectors, vision, webhooks, SDK**~~: done on 14 November 2026.
+6. **Check camera and screen sharing by hand** in Chrome, and web search with a fresh key.
+7. ~~**Phase 4 portrait path**~~: done on 17 November 2026 (Avatar Forge).
+8. **Phase 5 safety work** before any outside user, including CSAM hash matching for the Forge.
+9. **3D Forge path or LAM spike** when a GPU budget is agreed; the meeting bot when its terms are clear.
 
 ## Decisions still needed from you
 

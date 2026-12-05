@@ -6,6 +6,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { EDITOR_PANELS, NAV, type NavItem, SETTINGS } from "@/lib/nav";
 import s from "./shell.module.css";
+import { AuthGate, useAuth } from "./Auth";
 import { UndoProvider } from "./Undo";
 
 function Mark() {
@@ -83,7 +84,30 @@ function Wayfinder({ path }: { path: string }) {
   );
 }
 
+/** Who is signed in, and the way out. */
+function Account() {
+  const { user, signOut } = useAuth();
+  return (
+    <div className={s.account}>
+      <span className={s.accountName} title={user.email}>
+        {user.name}
+      </span>
+      <button type="button" className={s.signOut} onClick={() => void signOut()}>
+        Sign out
+      </button>
+    </div>
+  );
+}
+
 export default function Shell({ children }: { children: ReactNode }) {
+  return (
+    <AuthGate>
+      <Frame>{children}</Frame>
+    </AuthGate>
+  );
+}
+
+function Frame({ children }: { children: ReactNode }) {
   const path = usePathname();
   const [open, setOpen] = useState(false);
   useEffect(() => setOpen(false), [path]);
@@ -120,6 +144,7 @@ export default function Shell({ children }: { children: ReactNode }) {
         ))}
         <div className={s.railFoot}>
           <NavLink item={SETTINGS} active={isActive(SETTINGS.href)} />
+          <Account />
         </div>
       </nav>
 

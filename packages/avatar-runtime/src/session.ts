@@ -1,5 +1,5 @@
 /** LiveKit connection: publishes the mic, receives the agent's voice, events and captions. */
-import { AVATAR_TOPIC, type AgentState, type AvatarEvent, decodeEvent } from "@metaavatar/protocol";
+import { AVATAR_TOPIC, type AgentState, type AvatarEvent, CLIENT_TOPIC, type ClientEvent, decodeEvent } from "@metaavatar/protocol";
 import {
   ConnectionState,
   type Participant,
@@ -77,9 +77,14 @@ export class AgentConnection {
       const id = attrs["lk.segment_id"] ?? reader.info.id;
       const final = attrs["lk.transcription_final"] === "true";
       let text = "";
-      for await (const chunk of reader) {
-        text += chunk;
-        this.h.onCaption({ id, role, text, final: false });
+      try {
+        for await (const chunk of reader) {
+          text += chunk;
+          this.h.onCaption({ id, role, text, final: false });
+        }
+      } catch {
+        // The conversation ended while a caption was still arriving (the viewer pressed End
+        // mid-sentence). Keep what arrived; there is nothing else to do.
       }
       this.h.onCaption({ id, role, text, final: final || role === "agent" });
     });
@@ -114,6 +119,43 @@ export class AgentConnection {
   /** Send a typed message to the agent (text fallback when the mic isn't usable). */
   async sendText(text: string): Promise<void> {
     await this.room.localParticipant.sendText(text, { topic: CHAT_TOPIC });
+  }
+
+  /** Send a message to the worker (the answer to a permission question). */
+  async sendClientEvent(event: ClientEvent): Promise<void> {
+    const payload = new TextEncoder().encode(JSON.stringify(event));
+    await this.room.localParticipant.publishData(payload, { reliable: true, topic: CLIENT_TOPIC });
+  }
+
+  /** Show the agent the viewer's camera. Resolves to whether it is now on. */
+  async setCameraEnabled(on: boolean): Promise<boolean> {
+    await this.room.localParticipant.setCameraEnabled(on, { resolution: { width: 640, height: 480, frameRate: 15 } });
+    return this.room.localParticipant.isCameraEnabled;
+  }
+
+  /** Show the agent the viewer's screen (the browser asks which window). */
+  async setScreenShareEnabled(on: boolean): Promise<boolean> {
+    await this.room.localParticipant.setScreenShareEnabled(on, { audio: false });
+    return this.room.localParticipant.isScreenShareEnabled;
+  }
+
+  /** Tells the caller when the viewer stops sharing from the browser's own "Stop sharing" bar. */
+  onLocalVideoChange(cb: () => void): void {
+    this.room.on(RoomEvent.LocalTrackUnpublished, cb);
+    this.room.on(RoomEvent.LocalTrackPublished, cb);
+  }
+
+  /** The viewer's camera picture, while it is on. */
+  get cameraTrack(): MediaStreamTrack | null {
+    return this.room.localParticipant.getTrackPublication(Track.Source.Camera)?.track?.mediaStreamTrack ?? null;
+  }
+
+  get cameraOn(): boolean {
+    return this.room.localParticipant.isCameraEnabled;
+  }
+
+  get screenShareOn(): boolean {
+    return this.room.localParticipant.isScreenShareEnabled;
   }
 
   async disconnect(): Promise<void> {

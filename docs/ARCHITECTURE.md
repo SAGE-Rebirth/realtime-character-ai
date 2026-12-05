@@ -441,6 +441,12 @@ a research licence, so it needs a licence review before commercial use.
 |---|---|---|---|
 | **A — Real-time mesh** | Stylized-to-semi-realistic rigged GLB, ARKit face | Everywhere incl. mid-range phones, 60 fps | v1 |
 | **B — Neural 3D** | 3D Gaussian-splat head (one-shot from photo) on a mesh body, ARKit-driven | WebGPU desktops / high-end phones | R&D |
+| **P — Portrait** | One picture bent by a shader from five marked points (`avatar/portrait.ts`) | Everywhere, including phones; no GPU server | **Built** (17 Nov 2026), made in the Avatar Forge |
+
+The portrait tier is the laptop-budget answer to "one photo becomes an avatar": it starts instantly,
+costs nothing per minute and can only ever show the face in the picture. It is head and shoulders
+only, so body gestures become head movement. It implements the same `AvatarModel` contract as the
+3D avatars, so nothing above the renderer knows the difference.
 
 ---
 
@@ -498,6 +504,21 @@ unmoderated is spoken.
 ---
 
 ## 9. Data model (core)
+
+**As built (14 November 2026).** The laptop profile uses one Postgres table per store, each with
+the same three columns: `id`, the record as JSON (`data`), and `updated_at`. The tables are
+`agents`, `memories`, `knowledge_docs`, `knowledge_passages`, `users`, `auth_sessions`, `api_keys`,
+`embed_keys`, `tools`, `connectors`, `settings`, `activity`, `forge_jobs` and `meta`. Each store in the API keeps
+its records in memory and writes every change through (`services/api/src/db.ts`), so one API
+process owns a database. The relational model below is the target for when the platform has
+several organisations and more than one API process.
+
+**Who may call the API (as built).** A person with a sign-in cookie, a server with an API key, the
+worker with its service token, or a website visitor with a publishable embed key. A conversation's
+settings are fetched by the worker from the API and are never placed in the visitor's LiveKit
+token. Calls out to a customer's tools and webhook are signed with the workspace's signing secret.
+
+Target model:
 
 ```
 organizations(id, name, plan, region, data_retention_days)

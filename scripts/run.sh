@@ -41,6 +41,7 @@ is_ready() {
     studio) curl -s -o /dev/null --max-time 1 http://localhost:3100 ;;
     worker) grep -q "registered worker" "$RUN/worker.log" 2>/dev/null ;;
     livekit) curl -s -o /dev/null --max-time 1 http://localhost:7880 ;;
+    postgres) "${COMPOSE[@]}" exec -T postgres pg_isready -U metaavatar -d metaavatar >/dev/null 2>&1 ;;
   esac
 }
 
@@ -67,6 +68,14 @@ ensure_setup() {
   fi
 }
 
+# The API keeps its data in the Postgres container unless .env says otherwise
+# (DATABASE_URL=off keeps it in files under data/, DATABASE_URL=postgres://... uses another database).
+use_database() {
+  if ! grep -qE '^DATABASE_URL=' "$ROOT/.env" 2>/dev/null; then
+    export DATABASE_URL="postgres://metaavatar:metaavatar@localhost:5433/metaavatar"
+  fi
+}
+
 # --- Start ---------------------------------------------------------------------------------
 start_service() {
   local svc="$1"
@@ -90,7 +99,7 @@ wait_ready() {
     for svc in "${pending[@]}"; do
       if is_ready "$svc"; then
         green "$svc ready"
-      elif [ "$svc" != livekit ] && ! is_running "$svc"; then
+      elif [ "$svc" != livekit ] && [ "$svc" != postgres ] && ! is_running "$svc"; then
         red "$svc exited. Last lines of .run/$svc.log:"
         tail -n 15 "$RUN/$svc.log" | sed 's/^/      /'
       else
@@ -109,16 +118,26 @@ wait_ready() {
 start() {
   ensure_setup
   mkdir -p "$RUN"
-  say "Starting LiveKit (Docker)…"
+  say "Starting LiveKit and Postgres (Docker)…"
   if ! docker info >/dev/null 2>&1; then
     red "Docker isn't running. Start Docker Desktop (or OrbStack), then run: make start"
     exit 1
   fi
-  "${COMPOSE[@]}" up -d livekit >/dev/null 2>&1 || { red "Could not start LiveKit"; exit 1; }
+  if [ -n "$("${COMPOSE[@]}" --profile app ps -q api studio worker 2>/dev/null)" ]; then
+    red "The Docker version of the app is running (make docker). Stop it first: make docker-stop"
+    exit 1
+  fi
+  "${COMPOSE[@]}" up -d livekit postgres >/dev/null 2>&1 || { red "Could not start LiveKit and Postgres"; exit 1; }
+  wait_ready postgres || exit 1
+  use_database
   say "Starting API, agent worker and Studio…"
   local svc
   for svc in "${SERVICES[@]}"; do start_service "$svc" || exit 1; done
   if wait_ready livekit "${SERVICES[@]}"; then
+    if curl -s --max-time 2 http://localhost:8787/auth/status | grep -q '"needsSetup":true'; then
+      echo ""
+      say "First run: open http://localhost:3100 and create your account."
+    fi
     echo ""
     say "Everything is running. Open $STUDIO_URL in Chrome or Safari."
     echo "  make logs  - follow logs     make status - check     make stop - stop everything"
@@ -164,7 +183,7 @@ stop() {
 
   say "Stopping Docker containers…"
   if docker info >/dev/null 2>&1; then
-    "${COMPOSE[@]}" --profile full down >/dev/null 2>&1 && green "LiveKit stopped"
+    "${COMPOSE[@]}" --profile full down >/dev/null 2>&1 && green "LiveKit and Postgres stopped (your data is kept)"
   else
     grey "Docker isn't running"
   fi
@@ -177,6 +196,7 @@ restart_one() {
   case "$svc" in api | worker | studio) ;; *) echo "usage: make restart s=api|worker|studio"; exit 2 ;; esac
   ensure_setup
   mkdir -p "$RUN"
+  use_database
   say "Restarting $svc…"
   pid="$(pid_of "$svc")"
   if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then stop_group "$pid"; fi
@@ -190,6 +210,7 @@ restart_one() {
 status() {
   say "Services"
   if is_ready livekit; then green "LiveKit      ws://localhost:7880"; else grey "LiveKit      stopped"; fi
+  if is_ready postgres; then green "Postgres     localhost:5433"; else grey "Postgres     stopped"; fi
   is_ready api && green "API          http://localhost:8787" || grey "API          stopped"
   if pgrep -f "agent_worker.main" >/dev/null; then green "Agent worker running"; else grey "Agent worker stopped"; fi
   is_ready studio && green "Studio       $STUDIO_URL" || grey "Studio       stopped"
@@ -210,7 +231,7 @@ status() {
 # --- Logs ----------------------------------------------------------------------------------
 logs() {
   local only="${1:-}"
-  if [ "$only" = livekit ]; then exec "${COMPOSE[@]}" logs -f livekit; fi
+  if [ "$only" = livekit ] || [ "$only" = postgres ]; then exec "${COMPOSE[@]}" logs -f "$only"; fi
   local files=() svc
   for svc in "${SERVICES[@]}"; do
     if [ -z "$only" ] || [ "$only" = "$svc" ]; then

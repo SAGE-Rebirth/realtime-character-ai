@@ -34,7 +34,7 @@ function useReadiness(open: boolean, tested: boolean): Check[] {
 
   useEffect(() => {
     if (!open) return;
-    if (draft.avatar.kind === "vrm") {
+    if (draft.avatar.kind !== "procedural") {
       const url = draft.avatar.url;
       api
         .avatars()

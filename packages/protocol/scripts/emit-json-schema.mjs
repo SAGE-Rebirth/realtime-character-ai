@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import { z } from "zod";
 import * as p from "../dist/index.js";
 
-const names = ["AgentConfig", "AvatarEvent", "CreateSessionRequest", "CreateSessionResponse"];
+const names = ["AgentConfig", "AvatarEvent", "ClientEvent", "CreateSessionRequest", "CreateSessionResponse"];
 const defs = {};
 for (const n of names) {
   const { $schema, ...schema } = z.toJSONSchema(p[n], { target: "draft-2020-12", io: "input" });

@@ -50,6 +50,13 @@ export interface AvatarRenderer {
   /** A still picture of the avatar as a PNG data URL (for thumbnails), in the given framing. */
   capture?(framing?: Framing): string;
 
+  /**
+   * For portrait avatars: draws the picture with the mouth shut and then wide open, and reports
+   * whether the mouth area changed while the top edge of the view stayed exactly as it was. Null
+   * for other avatars. The Forge runs this before an avatar may be added to the library.
+   */
+  selfCheck?(): { mouthOpens: boolean; restStaysStill: boolean } | null;
+
   /** Development aid: average and worst cost per frame in ms, unaffected by tab throttling. */
   benchmark?(frames: number): { avgMs: number; maxMs: number };
 

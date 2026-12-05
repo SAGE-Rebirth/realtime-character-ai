@@ -25,6 +25,7 @@ export const NAV: NavGroup[] = [
     items: [
       { href: "/agents", label: "Agents", hint: "Create characters: persona, voice, look and knowledge" },
       { href: "/avatars", label: "Avatars", hint: "The bodies your agents perform with" },
+      { href: "/forge", label: "Avatar Forge", hint: "Make an avatar from a photo or a drawing" },
       { href: "/voices", label: "Voices", hint: "Listen to and pick voices" },
       { href: "/knowledge", label: "Knowledge", hint: "Documents your agents can answer from" },
     ],
@@ -36,8 +37,8 @@ export const NAV: NavGroup[] = [
   {
     label: "Connect",
     items: [
-      { href: "/tools", label: "Tools", hint: "Let agents look things up and take actions", phase: 3 },
-      { href: "/embed", label: "Embed and API", hint: "Put an agent on your website or app", phase: 3 },
+      { href: "/tools", label: "Tools", hint: "Let agents look things up and take actions" },
+      { href: "/embed", label: "Embed and API", hint: "Put an agent on your website or app" },
     ],
   },
   {
@@ -51,7 +52,7 @@ export const NAV: NavGroup[] = [
   },
 ];
 
-export const SETTINGS: NavItem = { href: "/settings", label: "Settings", hint: "Model, keys and workspace" };
+export const SETTINGS: NavItem = { href: "/settings", label: "Settings", hint: "Your account, people, API keys and workspace" };
 
 /** Sub-panels of the agent editor, in the order a person usually works through them. */
 export interface EditorPanel {
@@ -68,8 +69,8 @@ export const EDITOR_PANELS: EditorPanel[] = [
   { slug: "appearance", label: "Appearance", hint: "Avatar and camera" },
   { slug: "knowledge", label: "Knowledge", hint: "Web search and documents" },
   { slug: "memory", label: "Memory", hint: "Remembering returning users" },
-  { slug: "tools", label: "Tools", hint: "Actions the agent can take", phase: 3 },
+  { slug: "tools", label: "Tools", hint: "Actions, your tools, connectors, camera and screen" },
   { slug: "safety", label: "Safety", hint: "Audience and platform rules" },
   { slug: "versions", label: "Versions", hint: "Publish and roll back" },
-  { slug: "embed", label: "Embed", hint: "Use this agent on a site", phase: 3 },
+  { slug: "embed", label: "Embed", hint: "Use this agent on a site" },
 ];

@@ -33,6 +33,28 @@ class ProceduralAvatarRef(BaseModel):
     style: Style | None = 'default'
 
 
+class PortraitPoint(BaseModel):
+    x: Annotated[float, Field(ge=0.0, le=1.0)]
+    y: Annotated[float, Field(ge=0.0, le=1.0)]
+
+
+class PortraitRig(BaseModel):
+    aspect: Annotated[float, Field(ge=0.3, le=3.0)]
+    leftEye: Annotated[PortraitPoint, Field(title='PortraitPoint')]
+    rightEye: Annotated[PortraitPoint, Field(title='PortraitPoint')]
+    mouthLeft: Annotated[PortraitPoint, Field(title='PortraitPoint')]
+    mouthRight: Annotated[PortraitPoint, Field(title='PortraitPoint')]
+    chin: Annotated[PortraitPoint, Field(title='PortraitPoint')]
+    eyeSize: Annotated[float | None, Field(ge=0.5, le=2.5)] = 1
+    mouthOpen: Annotated[float | None, Field(ge=0.4, le=1.6)] = 1
+
+
+class PortraitAvatarRef(BaseModel):
+    kind: Literal['portrait']
+    url: str
+    rig: Annotated[PortraitRig, Field(title='PortraitRig')]
+
+
 class Framing(StrEnum):
     portrait = 'portrait'
     upper = 'upper'
@@ -44,6 +66,12 @@ class PersonaStyle(BaseModel):
     formality: Annotated[float | None, Field(ge=0.0, le=1.0)] = 0.4
     detail: Annotated[float | None, Field(ge=0.0, le=1.0)] = 0.3
     humor: Annotated[float | None, Field(ge=0.0, le=1.0)] = 0.3
+
+
+class AgentAction(StrEnum):
+    show_card = 'show_card'
+    handoff_to_human = 'handoff_to_human'
+    end_session = 'end_session'
 
 
 class AgentConfig(BaseModel):
@@ -58,7 +86,7 @@ class AgentConfig(BaseModel):
         'general'
     )
     renderer: Renderer | None = '3d'
-    avatar: VrmAvatarRef | ProceduralAvatarRef
+    avatar: VrmAvatarRef | ProceduralAvatarRef | PortraitAvatarRef
     framing: Annotated[Framing | None, Field(title='Framing')] = 'upper'
     style: Annotated[
         PersonaStyle | None, Field(title='PersonaStyle', validate_default=True)
@@ -66,6 +94,10 @@ class AgentConfig(BaseModel):
     groundingSearch: bool | None = False
     knowledge: Annotated[list[str] | None, Field(max_length=50)] = []
     memory: bool | None = False
+    actions: Annotated[list[AgentAction] | None, Field(max_length=3)] = []
+    tools: Annotated[list[str] | None, Field(max_length=20)] = []
+    connectors: Annotated[list[str] | None, Field(max_length=10)] = []
+    vision: bool | None = False
 
 
 class AgentState(StrEnum):
@@ -175,6 +207,40 @@ class SourcesEvent(BaseModel):
     sources: Annotated[list[Source], Field(max_length=8)]
 
 
+class Option(RootModel[str]):
+    root: Annotated[str, Field(max_length=80)]
+
+
+class CardEvent(BaseModel):
+    v: Literal[1]
+    ts: Annotated[float, Field(description='Sender clock, ms since epoch')]
+    type: Literal['agent.card']
+    id: str
+    title: Annotated[str, Field(max_length=120)]
+    body: Annotated[str | None, Field(max_length=1200)] = ''
+    options: Annotated[
+        list[Option] | None, Field(max_length=6, validate_default=True)
+    ] = []
+    link: Annotated[str | None, Field(max_length=500)] = None
+    linkLabel: Annotated[str | None, Field(max_length=40)] = None
+
+
+class ConfirmEvent(BaseModel):
+    v: Literal[1]
+    ts: Annotated[float, Field(description='Sender clock, ms since epoch')]
+    type: Literal['tool.confirm']
+    id: str
+    title: Annotated[str, Field(max_length=160)]
+    detail: Annotated[str | None, Field(max_length=600)] = ''
+
+
+class SessionEndEvent(BaseModel):
+    v: Literal[1]
+    ts: Annotated[float, Field(description='Sender clock, ms since epoch')]
+    type: Literal['session.end']
+    reason: Annotated[str | None, Field(max_length=200)] = ''
+
+
 class AvatarEvent(
     RootModel[
         AgentStateEvent
@@ -184,6 +250,9 @@ class AvatarEvent(
         | TranscriptEvent
         | SessionWarningEvent
         | SourcesEvent
+        | CardEvent
+        | ConfirmEvent
+        | SessionEndEvent
     ]
 ):
     root: (
@@ -194,7 +263,17 @@ class AvatarEvent(
         | TranscriptEvent
         | SessionWarningEvent
         | SourcesEvent
+        | CardEvent
+        | ConfirmEvent
+        | SessionEndEvent
     )
+
+
+class ClientEvent(BaseModel):
+    v: Literal[1]
+    type: Literal['tool.confirm.reply']
+    id: Annotated[str, Field(max_length=100)]
+    ok: bool
 
 
 class Version(StrEnum):
@@ -206,6 +285,9 @@ class CreateSessionRequest(BaseModel):
     agentId: Annotated[str, Field(min_length=1)]
     version: Version | None = 'published'
     endUserRef: Annotated[str | None, Field(max_length=200)] = None
+    embedKey: Annotated[str | None, Field(max_length=100)] = None
+    embedOrigin: Annotated[str | None, Field(max_length=300)] = None
+    endUserToken: Annotated[str | None, Field(max_length=600)] = None
 
 
 class ProceduralAvatarRef1(BaseModel):
@@ -213,11 +295,29 @@ class ProceduralAvatarRef1(BaseModel):
     style: Style | None = 'default'
 
 
+class PortraitRig1(BaseModel):
+    aspect: Annotated[float, Field(ge=0.3, le=3.0)]
+    leftEye: Annotated[PortraitPoint, Field(title='PortraitPoint')]
+    rightEye: Annotated[PortraitPoint, Field(title='PortraitPoint')]
+    mouthLeft: Annotated[PortraitPoint, Field(title='PortraitPoint')]
+    mouthRight: Annotated[PortraitPoint, Field(title='PortraitPoint')]
+    chin: Annotated[PortraitPoint, Field(title='PortraitPoint')]
+    eyeSize: Annotated[float | None, Field(ge=0.5, le=2.5)] = 1
+    mouthOpen: Annotated[float | None, Field(ge=0.4, le=1.6)] = 1
+
+
+class PortraitAvatarRef1(BaseModel):
+    kind: Literal['portrait']
+    url: str
+    rig: Annotated[PortraitRig1, Field(title='PortraitRig')]
+
+
 class Agent(BaseModel):
     id: Annotated[str, Field(min_length=1)]
     name: Annotated[str, Field(max_length=80, min_length=1)]
     renderer: Renderer | None = '3d'
-    avatar: VrmAvatarRef | ProceduralAvatarRef1
+    avatar: VrmAvatarRef | ProceduralAvatarRef1 | PortraitAvatarRef1
+    vision: bool | None = False
 
 
 class CreateSessionResponse(BaseModel):
@@ -230,6 +330,7 @@ class CreateSessionResponse(BaseModel):
 class MetaAvatarProtocol(BaseModel):
     AgentConfig_1: Annotated[AgentConfig | None, Field(alias='AgentConfig')] = None
     AvatarEvent_1: Annotated[AvatarEvent | None, Field(alias='AvatarEvent')] = None
+    ClientEvent_1: Annotated[ClientEvent | None, Field(alias='ClientEvent')] = None
     CreateSessionRequest_1: Annotated[
         CreateSessionRequest | None, Field(alias='CreateSessionRequest')
     ] = None

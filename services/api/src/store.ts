@@ -2,8 +2,8 @@
  * Agent store: each agent has a working draft and an append-only list of published versions.
  * Studio edits the draft and tests it live; embeds and apps get the latest published version.
  *
- * Laptop profile: one JSON file under data/ (git-ignored), written atomically. The interface is
- * what matters; a Postgres implementation replaces this file without touching the routes.
+ * Agents are held in memory and saved either to one JSON file under data/ (no database), or row
+ * by row to the database once attach() has been called (see db.ts).
  */
 import { randomBytes } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -15,6 +15,7 @@ import {
   type AgentSummary,
   type AgentVersionMeta,
 } from "@metaavatar/protocol";
+import type { Collection, Database } from "./db";
 import { templateDraft } from "./templates";
 
 interface StoredVersion extends Omit<AgentVersionMeta, "live"> {
@@ -52,6 +53,7 @@ function slug(name: string): string {
 
 export class AgentStore {
   private data: StoreFile;
+  private col: Collection<StoredAgent> | null = null;
 
   constructor(
     private file: string | null,
@@ -86,8 +88,15 @@ export class AgentStore {
       keepCopy("the file has no agents list, starting empty");
       return [];
     }
+    const agents = AgentStore.readable(list);
+    if (agents.length !== list.length) keepCopy(`${list.length - agents.length} agent(s) could not be read and were skipped`);
+    return agents;
+  }
+
+  /** Re-reads saved agents through the schema; ones that no longer fit it are left out. */
+  private static readable(list: unknown[]): StoredAgent[] {
     const agents: StoredAgent[] = [];
-    for (const a of list) {
+    for (const a of list as StoredAgent[]) {
       const draft = AgentDraft.safeParse(a?.draft);
       if (!draft.success || typeof a?.id !== "string") continue;
       // Versions are re-read through the schema too, so a field added later gets its default in old
@@ -98,8 +107,28 @@ export class AgentStore {
       });
       agents.push({ ...a, draft: draft.data, versions });
     }
-    if (agents.length !== list.length) keepCopy(`${list.length - agents.length} agent(s) could not be read and were skipped`);
     return agents;
+  }
+
+  /**
+   * Switches to the database. With `importExisting` (the first start with a database), the agents
+   * read from the file, or the demo agents, are copied in; afterwards the database is what counts.
+   */
+  async attach(db: Database, importExisting: boolean): Promise<void> {
+    const col = db.collection<StoredAgent>("agents");
+    if (importExisting) {
+      for (const a of this.data.agents) col.put(a.id, a);
+    } else {
+      const rows = await col.load();
+      const agents = AgentStore.readable(rows);
+      // Never drop a row we can't read: it stays in the table, and is only missing from Studio.
+      if (agents.length !== rows.length) {
+        console.warn(`agent store: ${rows.length - agents.length} agent(s) in the database could not be read and are hidden`);
+      }
+      this.data = { agents: agents.sort((x, y) => x.createdAt.localeCompare(y.createdAt)) };
+    }
+    this.col = col;
+    this.file = null;
   }
 
   private seed(): void {
@@ -119,7 +148,9 @@ export class AgentStore {
     this.publish(leo.id, "First version");
   }
 
-  private save(): void {
+  /** Saves one changed agent (database) or the whole file. */
+  private save(changed?: StoredAgent): void {
+    if (changed) this.col?.put(changed.id, changed);
     if (!this.file) return;
     mkdirSync(dirname(this.file), { recursive: true });
     const tmp = `${this.file}.tmp`;
@@ -190,7 +221,7 @@ export class AgentStore {
     const now = new Date().toISOString();
     const agent: StoredAgent = { id: id ?? slug(draft.name), draft, versions: [], createdAt: now, updatedAt: now };
     this.data.agents.push(agent);
-    this.save();
+    this.save(agent);
     return this.get(agent.id);
   }
 
@@ -203,7 +234,7 @@ export class AgentStore {
     if (basedOn && basedOn !== a.updatedAt) throw new ConflictError(id);
     a.draft = AgentDraft.parse(draft);
     a.updatedAt = new Date().toISOString();
-    this.save();
+    this.save(a);
     return this.get(id);
   }
 
@@ -225,7 +256,7 @@ export class AgentStore {
     a.versions.push({ version, publishedAt: now, note, config: structuredClone(a.draft) });
     if (live) a.liveVersion = version;
     a.updatedAt = now;
-    this.save();
+    this.save(a);
     return this.get(id);
   }
 
@@ -235,7 +266,7 @@ export class AgentStore {
     if (!a.versions.some((v) => v.version === version)) throw new NotFoundError(`${id}@${version}`);
     a.liveVersion = version;
     a.updatedAt = new Date().toISOString();
-    this.save();
+    this.save(a);
     return this.get(id);
   }
 
@@ -254,7 +285,7 @@ export class AgentStore {
     if (!v) throw new NotFoundError(`${id}@${version}`);
     a.draft = structuredClone(v.config);
     a.updatedAt = new Date().toISOString();
-    this.save();
+    this.save(a);
     return this.get(id);
   }
 
@@ -268,6 +299,7 @@ export class AgentStore {
   remove(id: string): void {
     this.find(id);
     this.data.agents = this.data.agents.filter((a) => a.id !== id);
+    this.col?.remove(id);
     this.save();
   }
 }

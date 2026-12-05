@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "MetaAvatar agent worker: LiveKit Agents + Gemini Live"
 requires-python = ">=3.12,<3.13"
 dependencies = [
-  "livekit-agents[google,silero]>=1.2",
+  "livekit-agents[google,images,mcp,silero]>=1.2",
   "pydantic>=2.8",
   "python-dotenv>=1.0",
 ]

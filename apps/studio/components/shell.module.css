@@ -242,3 +242,40 @@
 .undo button:hover {
   background: color-mix(in srgb, var(--paper) 30%, transparent);
 }
+
+/* Signed-in person, at the foot of the rail ------------------------------------------------------ */
+.account {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 10px 10px 2px;
+  border-top: 1px solid var(--rule);
+  font-size: 13px;
+}
+.accountName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-2);
+}
+.signOut {
+  flex: none;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--r-control);
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  cursor: pointer;
+}
+.signOut:hover {
+  background: var(--panel);
+  color: var(--ink);
+}
+.signOut:focus-visible {
+  outline: none;
+  box-shadow: var(--focus);
+}

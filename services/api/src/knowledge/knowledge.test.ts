@@ -2,6 +2,7 @@ import type { AgentDetail, KnowledgeDoc, KnowledgeSearchResponse } from "@metaav
 import { describe, expect, it } from "vitest";
 import { type ApiConfig, createApp } from "../app";
 import { AgentStore } from "../store";
+import { sessionSettings, signedIn } from "../testing";
 import { type Embedder, normalise } from "./embedder";
 import { assertPublicUrl, KnowledgeStore } from "./store";
 import { chunkText, htmlToText } from "./text";
@@ -138,7 +139,7 @@ describe("KnowledgeStore", () => {
 describe("knowledge routes", () => {
   it("adds, searches and removes documents, and sessions only carry documents that still exist", async () => {
     const knowledge = new KnowledgeStore(null, new TopicEmbedder());
-    const app = createApp(cfg, new AgentStore(null), knowledge);
+    const app = await signedIn(createApp(cfg, new AgentStore(null), knowledge));
     const json = (method: string, path: string, body?: unknown) =>
       app.request(path, { method, body: JSON.stringify(body), headers: { "content-type": "application/json" } });
 
@@ -163,10 +164,8 @@ describe("knowledge routes", () => {
     const agent = (await (await json("GET", "/agents/demo-ava")).json()) as AgentDetail;
     const { id: _id, ...draft } = agent.draft;
     await json("PUT", "/agents/demo-ava/draft", { ...draft, knowledge: [doc.id, "doc_gone"] });
-    const { TokenVerifier } = await import("livekit-server-sdk");
-    const session = (await (await json("POST", "/sessions", { agentId: "demo-ava", version: "draft" })).json()) as { token: string };
-    const claims = await new TokenVerifier(cfg.livekitApiKey, cfg.livekitApiSecret).verify(session.token);
-    expect(JSON.parse(claims.roomConfig?.agents?.[0]?.metadata ?? "{}").agent.knowledge).toEqual([doc.id]);
+    const session = (await (await json("POST", "/sessions", { agentId: "demo-ava", version: "draft" })).json()) as { sessionId: string };
+    expect((await sessionSettings(app, cfg, session.sessionId)).agent.knowledge).toEqual([doc.id]);
 
     expect((await json("DELETE", `/knowledge/${doc.id}`)).status).toBe(204);
     expect((await json("DELETE", `/knowledge/${doc.id}`)).status).toBe(404);

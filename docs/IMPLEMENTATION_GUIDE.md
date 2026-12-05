@@ -259,6 +259,27 @@ Studio and both work in the playground with grounded, cited answers.
 **Done when**: a customer pastes one snippet on their site and gets a working, tool-using, camera- and
 screen-aware avatar restricted to their domain, and the same agent can join a Meet call.
 
+**As built (14 November 2026).** Items 1 to 5 are done; item 6 (meetings) is not started.
+
+- *Tools.* The worker never holds a tool's address or the signing secret. It asks the API
+  (`POST /internal/sessions/:id/tools/:toolId`), which checks the tool belongs to that
+  conversation's agent, validates the values, signs the request and makes the call
+  (`services/api/src/integrations.ts`). One place decides what an agent may reach.
+- *Confirm before acting.* The worker sends a `tool.confirm` event; the browser shows the question
+  and answers on a second data-channel topic (`avatar.v1.client`). Only a literal yes runs the tool;
+  no answer in 45 s counts as no. The model is told not to ask out loud as well.
+- *Connectors.* `mcp.MCPToolset` over streamable HTTP. Each connector is tried before the
+  conversation starts and left out if it does not answer.
+- *Vision.* `room_io.RoomOptions(video_input=True)`; needs the `images` extra of livekit-agents.
+  Without it frames fail to encode in a background task and the model sees nothing.
+- *Widget.* A 7 KB script that defines `<meta-avatar>` and loads the agent in an iframe on demand.
+  Options travel after the `#` in the frame's address, so they never reach a server log.
+- *Who a visitor is.* A browser-kept random id by default; a visitor token signed by the
+  customer's server when they have signed-in users.
+- *Lessons.* Test each tool live and read the worker log afterwards, not only the conversation;
+  measure control rows in the browser after adding buttons; check a library's installed version
+  before using its API from memory.
+
 ---
 
 ## Phase 4 — Avatar Forge (image / character reference → avatar)
@@ -282,6 +303,30 @@ GPU cost per job, latency) in a short bake-off before committing; no paid image-
 
 **Done when**: from one front-facing photo (with consent) or one character illustration, a usable
 avatar is produced in < 10 minutes that passes QA and plays every gesture.
+
+**As built (17 November 2026): the portrait path.** Steps 1, 2 (without CSAM hash matching), 4 (QA
+only) and 5 are built for a 2D *portrait* avatar instead of a 3D one, because every 3D route needs a
+GPU or a non-commercial model licence. The 3D `ForgeModel` paths remain the next step when there is a
+GPU budget.
+
+- *Renderer.* `avatar/portrait.ts` implements the same `AvatarModel` contract as VRM and the built-in
+  character, so the runtime, motion system, gestures, cues and lip-sync need no special cases. A
+  fragment shader maps each screen pixel back to a picture pixel: head turn and tilt by a falloff
+  around the face, jaw drop below the mouth line, eyelids painted with skin sampled from under the
+  eye. `portraitShape` and `portraitMotion` are pure and unit-tested.
+- *Rig.* Five points (`PortraitRig` in the protocol). `checkPortraitRig` lives in the protocol so the
+  same rules run in Studio while marking and in the API on save.
+- *Job flow* (`services/api/src/forge.ts`): `awaiting_image → scanning → (needs_review) → marking →
+  ready → accepted`, or `rejected` / `discarded`. Steps can't be skipped; each route checks the state.
+  The working picture is a file under `data/forge/` (mode 600); the jobs are rows in Postgres.
+- *Picture check.* The model only reports what it sees; `judge()` applies fixed rules. Every failure
+  to check becomes "owner reviews", never "passed". The default model is `gemini-flash-lite-latest`:
+  `gemini-flash-latest` hung for over a minute on a picture with the project's key.
+- *Self-check.* `ThreeRenderer.selfCheck()` renders mouth shut and open and compares pixels: the mouth
+  area must change and the top of the frame must not. Studio runs it before calling accept.
+- *Lessons.* `img.decode()` never settles in a background tab; use `createImageBitmap`. Pictures of
+  faces must be git-ignored (`assets/avatars/*.portrait.*`). Look at rendered frames, not just
+  numbers: the first blink pulled hair down over the eyes and only a screenshot showed it.
 
 ---
 

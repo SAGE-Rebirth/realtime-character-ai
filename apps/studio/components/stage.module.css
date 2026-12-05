@@ -135,6 +135,9 @@
 
 .controls {
   display: flex;
+  /* With the camera and screen buttons the row can run out of room: the message box then takes a
+     line of its own instead of being squeezed to nothing. */
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 12px;
@@ -155,12 +158,13 @@
 }
 .start {
   flex: 1;
-  background: #ffe2bd;
-  border-color: #ffe2bd;
-  color: #1d1a14;
+  /* An embedding site can set its own colour (see app/e/[key]/page.tsx). */
+  background: var(--embed-accent, #ffe2bd);
+  border-color: var(--embed-accent, #ffe2bd);
+  color: var(--embed-accent-ink, #1d1a14);
 }
 .start:hover:not(:disabled) {
-  background: #fff0dc;
+  background: color-mix(in srgb, var(--embed-accent, #ffe2bd) 82%, white);
 }
 .ghost:hover:not(:disabled),
 .end:hover:not(:disabled) {
@@ -179,7 +183,7 @@
   cursor: default;
 }
 .chat {
-  flex: 1;
+  flex: 1 1 180px;
   min-width: 0;
 }
 .input {
@@ -268,4 +272,94 @@
 }
 .transcript li[data-role="user"] {
   color: var(--stage-muted);
+}
+
+/* Things the agent puts on screen: cards and permission questions ------------------------------ */
+.overlay {
+  position: absolute;
+  top: 52px;
+  right: 12px;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(300px, calc(100% - 24px));
+  max-height: calc(100% - 64px);
+  overflow-y: auto;
+}
+.card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--stage-2) 92%, transparent);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: var(--stage-text);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+.cardTitle {
+  margin: 0;
+  padding-right: 22px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+.cardBody {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--stage-text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.cardActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cardButton,
+.cardPrimary {
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: transparent;
+  color: var(--stage-text);
+  font: inherit;
+  font-size: 13.5px;
+  text-decoration: none;
+  cursor: pointer;
+}
+.cardPrimary {
+  border-color: transparent;
+  background: #ffe2bd;
+  color: #1e2230;
+  font-weight: 600;
+}
+.cardButton:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+.cardButton:focus-visible,
+.cardPrimary:focus-visible,
+.cardClose:focus-visible {
+  outline: 2px solid #ffe2bd;
+  outline-offset: 2px;
+}
+.cardClose {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--stage-muted);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+.ghost[aria-pressed="true"] {
+  background: var(--jade-soft);
+  color: var(--jade);
 }

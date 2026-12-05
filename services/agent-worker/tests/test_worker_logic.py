@@ -1,3 +1,4 @@
+import asyncio
 import json
 
 from agent_worker.agent_config import DEFAULT_AGENT, parse_agent_config
@@ -256,3 +257,261 @@ async def test_remember_and_recall_talk_to_the_api_and_say_so_when_it_fails():
         await runner.cleanup()
     assert "couldn't be saved" in await remember(url, "m", "v1", "x")
     assert "unavailable" in await recall(url, "m", "v1", "x")
+
+
+def test_service_token_matches_the_api_and_can_be_overridden(monkeypatch):
+    from agent_worker.platform_api import auth_headers, derive_service_token
+    from agent_worker.settings import load_settings
+
+    # The same value services/api/src/app.ts (deriveServiceToken) computes for this secret; the API's
+    # own test suite accepts it. If this changes on one side only, the worker is locked out.
+    assert (
+        derive_service_token("secret-secret-secret-secret-32b")
+        == "84a4a5b1ef5cd49e013649741c20a97202f0b8c3cc56a00440bce9b7d40cbf43"
+    )
+    monkeypatch.setenv("LIVEKIT_API_SECRET", "secret-secret-secret-secret-32b")
+    monkeypatch.delenv("SERVICE_TOKEN", raising=False)
+    assert load_settings().service_token == derive_service_token("secret-secret-secret-secret-32b")
+    monkeypatch.setenv("SERVICE_TOKEN", " configured ")
+    assert auth_headers() == {"authorization": "Bearer configured"}
+
+
+async def test_conversation_settings_are_collected_from_the_api_with_the_worker_token(monkeypatch):
+    from aiohttp import web
+
+    from agent_worker.memory import parse_visitor
+    from agent_worker.platform_api import resolve_metadata
+
+    monkeypatch.setenv("SERVICE_TOKEN", "worker-token")
+    asked: list[str] = []
+
+    async def session(request: web.Request) -> web.Response:
+        asked.append(request.headers.get("authorization", ""))
+        if request.match_info["id"] != "ses_1":
+            return web.json_response({"error": "not_found"}, status=404)
+        agent = {
+            "id": "maya",
+            "name": "Maya",
+            "instructions": "Be kind.",
+            "memory": True,
+            "avatar": {"kind": "procedural"},
+        }
+        return web.json_response({"agent": agent, "endUser": "v1", "memories": ["Likes tea."]})
+
+    app = web.Application()
+    app.router.add_get("/internal/sessions/{id}", session)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    url = f"http://127.0.0.1:{site._server.sockets[0].getsockname()[1]}"  # type: ignore[union-attr]
+    try:
+        got = await resolve_metadata(json.dumps({"sessionId": "ses_1"}), url)
+        assert got is not None
+        assert parse_agent_config(got).id == "maya"
+        assert parse_visitor(got) is not None and parse_visitor(got).memories == ["Likes tea."]  # type: ignore[union-attr]
+        assert asked == ["Bearer worker-token"]
+        # An unknown or expired conversation is not retried, and never becomes "some other agent".
+        assert await resolve_metadata(json.dumps({"sessionId": "ses_gone"}), url) is None
+        assert len(asked) == 2
+    finally:
+        await runner.cleanup()
+    # Settings already in the metadata (a manual dispatch) are used as they are, with no request.
+    inline = await resolve_metadata(
+        json.dumps(
+            {"agent": {"id": "x", "name": "X", "instructions": "Hi", "avatar": {"kind": "procedural"}}}
+        ),
+        url,
+    )
+    assert inline is not None and parse_agent_config(inline).id == "x"
+    assert await resolve_metadata(None, url) == {}
+    assert parse_agent_config({}) == DEFAULT_AGENT
+
+
+def test_workspace_tools_and_connectors_are_read_from_the_conversation_settings():
+    from agent_worker.tools import ToolSpec, parse_connectors, parse_tools, tool_schema
+
+    settings = {
+        "tools": [
+            {
+                "id": "tool_1",
+                "name": "check_order",
+                "description": "Looks up an order.",
+                "confirm": True,
+                "parameters": [
+                    {"name": "order_number", "type": "string", "description": "The number", "required": True},
+                    {"name": "express", "type": "boolean", "required": False},
+                    {"name": "odd", "type": "object"},
+                ],
+            },
+            {"name": "no_id"},
+            "junk",
+        ],
+        "connectors": [
+            {"name": "Calendar", "url": "https://mcp.example/mcp", "token": "t", "allowedTools": ["a", 3]},
+            {"name": "No address"},
+        ],
+    }
+    tools = parse_tools(settings)
+    assert [t.id for t in tools] == ["tool_1"]
+    schema = tool_schema(tools[0])
+    assert schema["name"] == "check_order"
+    assert schema["parameters"]["required"] == ["order_number", "odd"]
+    assert schema["parameters"]["properties"]["express"]["type"] == "boolean"
+    # A type the platform doesn't know is offered to the model as text.
+    assert schema["parameters"]["properties"]["odd"]["type"] == "string"
+    assert "permission" in schema["description"]
+    assert "permission" not in tool_schema(ToolSpec("t", "x", "Plain."))["description"]
+    connectors = parse_connectors(settings)
+    assert [(c.name, c.url, c.token, c.allowed_tools) for c in connectors] == [
+        ("Calendar", "https://mcp.example/mcp", "t", ["a"])
+    ]
+    assert parse_tools(None) == [] and parse_connectors({"connectors": "x"}) == []
+
+
+async def test_a_tool_that_needs_permission_runs_only_on_a_clear_yes():
+    from agent_worker.tools import DECLINED, Confirmations, ToolSpec, build_workspace_tool
+
+    asked: list[tuple[str, str, str]] = []
+    ran: list[tuple[str, dict]] = []
+
+    async def ask(request_id: str, title: str, detail: str) -> None:
+        asked.append((request_id, title, detail))
+
+    async def call(tool_id: str, arguments: dict) -> str:
+        ran.append((tool_id, arguments))
+        return "Refund issued."
+
+    confirmations = Confirmations(ask, timeout_s=0.3)
+    spec = ToolSpec(
+        "tool_9", "issue_refund", "Refunds an order.", [{"name": "amount", "type": "number"}], confirm=True
+    )
+    tool = build_workspace_tool(spec, call, confirmations)
+
+    async def run_and_answer(answer: object) -> str:
+        task = asyncio.ensure_future(tool(raw_arguments={"amount": 20}))
+        await asyncio.sleep(0.05)
+        if answer is not None:
+            request_id = asked[-1][0]
+            reply = json.dumps({"v": 1, "type": "tool.confirm.reply", "id": request_id, "ok": answer})
+            assert confirmations.receive(reply) is True
+            # A second answer to the same question changes nothing.
+            assert confirmations.receive(reply) is False
+        return await task
+
+    assert await run_and_answer(True) == "Refund issued."
+    assert ran == [("tool_9", {"amount": 20})]
+    assert asked[0][1] == "Allow: issue refund?" and asked[0][2] == "amount: 20"
+    # "No", anything that isn't a literal true, and no answer at all: nothing runs.
+    assert await run_and_answer(False) == DECLINED
+    assert await run_and_answer("yes") == DECLINED
+    assert await run_and_answer(None) == DECLINED
+    assert len(ran) == 1
+    assert confirmations.receive(b"not json") is False
+    assert (
+        confirmations.receive(json.dumps({"type": "tool.confirm.reply", "id": "cf_unknown", "ok": True}))
+        is False
+    )
+    # Without permission needed, the call goes straight through.
+    plain = build_workspace_tool(ToolSpec("tool_1", "check_order", "Looks up."), call, None)
+    assert await plain(raw_arguments={}) == "Refund issued."
+
+
+async def test_tool_calls_and_handoffs_go_through_the_api_and_fail_honestly(monkeypatch):
+    from aiohttp import web
+
+    from agent_worker.platform_api import TOOL_UNAVAILABLE, call_tool, report_ended, request_handoff
+
+    monkeypatch.setenv("SERVICE_TOKEN", "worker-token")
+    seen: list[tuple[str, str, dict]] = []
+
+    async def handler(request: web.Request) -> web.Response:
+        seen.append((request.path, request.headers.get("authorization", ""), await request.json()))
+        if request.path.endswith("/tools/tool_1"):
+            return web.json_response({"ok": True, "text": "Order A1 ships tomorrow."})
+        if request.path.endswith("/handoff"):
+            return web.json_response({"notified": request.match_info["id"] == "ses_1"})
+        if request.path.endswith("/ended"):
+            return web.Response(status=204)
+        return web.json_response({"error": "not_found"}, status=404)
+
+    app = web.Application()
+    app.router.add_post("/internal/sessions/{id}/{rest:.*}", handler)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    url = f"http://127.0.0.1:{site._server.sockets[0].getsockname()[1]}"  # type: ignore[union-attr]
+    try:
+        assert await call_tool(url, "ses_1", "tool_1", {"order_number": "A1"}) == "Order A1 ships tomorrow."
+        assert seen[0] == (
+            "/internal/sessions/ses_1/tools/tool_1",
+            "Bearer worker-token",
+            {"arguments": {"order_number": "A1"}},
+        )
+        assert await call_tool(url, "ses_1", "tool_gone", {}) == TOOL_UNAVAILABLE
+        assert await request_handoff(url, "ses_1", "Needs a refund") is True
+        assert await request_handoff(url, "ses_2", "Needs a refund") is False
+        await report_ended(url, "ses_1", "visitor left")
+        assert seen[-1][2] == {"reason": "visitor left"}
+    finally:
+        await runner.cleanup()
+    assert await call_tool(url, "ses_1", "tool_1", {}) == TOOL_UNAVAILABLE
+    assert await request_handoff(url, "ses_1", "x") is None
+
+
+def test_actions_tools_and_vision_reach_the_instructions_and_the_tool_list():
+    from agent_worker.events import EventPublisher
+    from agent_worker.main import AvatarAgent
+    from agent_worker.tools import ToolSpec
+
+    base = {"id": "m", "name": "Maya", "instructions": "Be kind.", "avatar": {"kind": "procedural"}}
+    plain = build_instructions(parse_agent_config(base))
+    assert "show_card" not in plain and "camera" not in plain and "organisation's own systems" not in plain
+    full = parse_agent_config(
+        {**base, "actions": ["show_card", "handoff_to_human", "end_session"], "vision": True}
+    )
+    text = build_instructions(full, has_tools=True)
+    for needle in ("show_card", "handoff_to_human", "end_session", "camera", "never make up a result"):
+        assert needle in text
+
+    pub = EventPublisher(None)  # type: ignore[arg-type]
+
+    def names(agent: AvatarAgent) -> list[str]:
+        return sorted(agent.own_tool_names)
+
+    assert names(AvatarAgent(parse_agent_config(base), pub)) == []
+    spec = ToolSpec("tool_1", "check_order", "Looks up.")
+    agent = AvatarAgent(full, pub, session_id="ses_1", tools=[spec], end_conversation=lambda: None)
+    assert names(agent) == ["check_order", "end_session", "handoff_to_human", "show_card"]
+    # Without a conversation id (a manual dispatch) the API-backed tools are left out.
+    assert names(AvatarAgent(full, pub, tools=[spec], end_conversation=lambda: None)) == [
+        "check_order",
+        "end_session",
+        "show_card",
+    ]
+
+
+async def test_cards_only_carry_web_links_and_are_trimmed():
+    from agent_worker.events import EventPublisher
+
+    sent: list[dict] = []
+
+    class Local:
+        async def publish_data(self, payload: str, **_: object) -> None:
+            sent.append(json.loads(payload))
+
+    class Room:
+        local_participant = Local()
+
+    pub = EventPublisher(Room())  # type: ignore[arg-type]
+    await pub.card(
+        "card_1", "  Steps ", "Do this.", ["Yes", " ", "No"] + ["x"] * 9, "javascript:alert(1)", "Click"
+    )
+    await pub.card("card_2", "", link="https://example.com/form", link_label="Open the form")
+    await pub.confirm("cf_1", "Allow: issue refund?", "amount: 20")
+    await pub.session_end("bye")
+    assert sent[0]["title"] == "Steps" and sent[0]["options"] == ["Yes", "No", "x", "x", "x", "x"]
+    assert "link" not in sent[0] and "linkLabel" not in sent[0]
+    assert sent[1]["title"] == "Note" and sent[1]["link"] == "https://example.com/form"
+    assert sent[2]["type"] == "tool.confirm" and sent[3]["type"] == "session.end"
