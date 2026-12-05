@@ -9,6 +9,11 @@ import s from "./pickers.module.css";
 
 const BUILT_IN: AvatarRef = { kind: "procedural", style: "default" };
 
+/** What an agent stores for a library entry: a 3D model, or a portrait with the marks on its face. */
+const refOf = (f: AvatarFile): AvatarRef =>
+  f.kind === "portrait" && f.rig ? { kind: "portrait", url: f.url, rig: f.rig } : { kind: "vrm", url: f.url };
+const urlOf = (ref?: AvatarRef) => (ref && ref.kind !== "procedural" ? ref.url : undefined);
+
 function Thumb({ label, image }: { label: string; image?: string }) {
   if (image) {
     return (
@@ -32,7 +37,7 @@ function Thumb({ label, image }: { label: string; image?: string }) {
 }
 
 /**
- * Lists the built-in character and every uploaded VRM model, and accepts new uploads.
+ * Lists the built-in character, every VRM model and every portrait, and accepts new VRM uploads.
  * With `onChange`, picking an avatar selects it for an agent; without it, it's a library view.
  */
 export default function AvatarPicker({
@@ -101,23 +106,24 @@ export default function AvatarPicker({
     });
   };
 
-  const isSelected = (ref: AvatarRef) => JSON.stringify(ref) === JSON.stringify(value);
+  // By address, not by every detail: a portrait's marks may have been adjusted since it was picked.
+  const isSelected = (ref: AvatarRef) => (ref.kind === "procedural" ? value?.kind === "procedural" : urlOf(value) === ref.url);
   const pick = (ref: AvatarRef) => {
     onChange?.(ref);
     onPreview?.(ref);
   };
 
-  const chosen = value?.kind === "vrm" ? files?.find((f) => f.url === value.url) : undefined;
-  // The agent points at a model file that is no longer in the folder.
-  const missing = value?.kind === "vrm" && files !== null && !chosen;
+  const chosen = urlOf(value) ? files?.find((f) => f.url === urlOf(value)) : undefined;
+  // The agent points at a file that is no longer in the folder.
+  const missing = urlOf(value) !== undefined && files !== null && !chosen;
 
   const items: { key: string; name: string; detail: string; ref: AvatarRef; file?: AvatarFile }[] = [
     { key: "builtin", name: "Studio character", detail: "Built in", ref: BUILT_IN },
     ...(files ?? []).filter((f) => !hidden.has(f.file)).map((f) => ({
       key: f.file,
       name: f.name,
-      detail: `VRM · ${(f.bytes / 1024 / 1024).toFixed(1)} MB`,
-      ref: { kind: "vrm", url: f.url } as AvatarRef,
+      detail: f.kind === "portrait" ? "Portrait · made in the Forge" : `VRM · ${(f.bytes / 1024 / 1024).toFixed(1)} MB`,
+      ref: refOf(f),
       file: f,
     })),
   ];
@@ -128,7 +134,7 @@ export default function AvatarPicker({
         {items.map((it) => (
           <li key={it.key} className={s.avatar} data-selected={isSelected(it.ref)}>
             <button type="button" className={s.avatarMain} onClick={() => pick(it.ref)} aria-pressed={isSelected(it.ref)}>
-              <Thumb label={it.ref.kind === "vrm" ? "VRM" : "3D"} image={it.file?.thumbnail} />
+              <Thumb label={it.ref.kind === "vrm" ? "VRM" : it.ref.kind === "portrait" ? "Portrait" : "3D"} image={it.file?.thumbnail} />
               <span className={s.avatarText}>
                 <span className={s.avatarName}>{it.name}</span>
                 <span className={s.avatarDetail}>
@@ -146,10 +152,10 @@ export default function AvatarPicker({
         ))}
       </ul>
 
-      {missing && value?.kind === "vrm" && (
+      {missing && (
         <Notice error>
-          The selected model file is no longer in the avatars folder, so the built-in character is shown. Pick another
-          avatar, or put the file back: <code>{decodeURIComponent(value.url.split("/").pop() ?? "")}</code>
+          The selected avatar's file is no longer in the avatars folder, so the built-in character is shown. Pick another
+          avatar, or put the file back: <code>{decodeURIComponent(urlOf(value)?.split("/").pop() ?? "")}</code>
         </Notice>
       )}
       {(chosen || value?.kind === "procedural") && (
@@ -168,9 +174,13 @@ export default function AvatarPicker({
             <>
               <dt>Source</dt>
               <dd>
-                <a href={chosen.source} target="_blank" rel="noreferrer">
-                  {chosen.source}
-                </a>
+                {/^https?:\/\//.test(chosen.source) ? (
+                  <a href={chosen.source} target="_blank" rel="noreferrer">
+                    {chosen.source}
+                  </a>
+                ) : (
+                  chosen.source
+                )}
               </dd>
             </>
           )}
